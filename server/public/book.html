@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Book an appointment</title>
+<style>
+:root{--bg:#faf7f5;--card:#fff;--ink:#241a20;--mut:#5e5158;--line:#e4dbd7;--acc:#a82f5b;--accink:#fff;--bad:#a4261f;--ok:#17613a;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#171216;--card:#221b21;--ink:#f3ecef;--mut:#b9aab1;--line:#3a2f37;--acc:#e0709a;--accink:#1b0f15;--bad:#ff9b94;--ok:#7fd8a4}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+a.skip{position:absolute;left:8px;top:-60px;background:var(--acc);color:var(--accink);padding:8px 12px;border-radius:8px;z-index:9}a.skip:focus{top:8px}
+header{padding:20px 16px 8px;max-width:640px;margin:0 auto}h1{font-size:22px;margin:0}header p{margin:4px 0 0;color:var(--mut)}
+main{max-width:640px;margin:0 auto;padding:8px 16px 96px}
+ol.steps{display:flex;gap:6px;list-style:none;padding:0;margin:8px 0 16px}ol.steps li{flex:1;height:6px;border-radius:3px;background:var(--line)}ol.steps li.on{background:var(--acc)}
+h2{font-size:19px;margin:0 0 12px}h2:focus{outline:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.opt{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--card);color:var(--ink);border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 8px;font:inherit;cursor:pointer;min-height:48px}
+.opt[aria-pressed=true],.opt[aria-checked=true]{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc) inset}
+.opt b{display:block}.opt small{color:var(--mut)}.opt .p{margin-left:auto;white-space:nowrap;font-weight:600}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}.slots .opt{justify-content:center;margin:0;padding:10px 4px}
+.days{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px}.days .opt{flex:0 0 auto;width:auto;flex-direction:column;gap:0;align-items:center;margin:0;min-width:64px}
+label{display:block;font-weight:600;margin:12px 0 4px}input[type=text],input[type=tel],input[type=email],textarea,input[type=date]{width:100%;font:inherit;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
+.chk{display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:10px 0}.chk input{width:22px;height:22px;margin-top:2px;flex:none}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px 16px}.bar div{max-width:640px;margin:0 auto;display:flex;gap:10px;align-items:center}
+.btn{font:inherit;font-weight:600;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:12px 18px;min-height:48px;cursor:pointer}.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--accink)}.btn:disabled{opacity:.5;cursor:not-allowed}
+.sum{flex:1;color:var(--mut);font-size:14px}.sum b{color:var(--ink)}
+.msg{padding:12px 14px;border-radius:10px;border:1.5px solid var(--line);margin:10px 0}.msg.bad{border-color:var(--bad);color:var(--bad)}.msg.ok{border-color:var(--ok);color:var(--ok)}
+.hp{position:absolute;left:-9999px;height:0;overflow:hidden}.muted{color:var(--mut)}.kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
+@media (prefers-reduced-motion:no-preference){.opt{transition:border-color .12s}}
+</style></head><body>
+<a class="skip" href="#main">Skip to booking</a>
+<header><h1 id="biz">Book an appointment</h1><p id="intro"></p><p><a id="acc" href="#">Already a client? Sign in to your account</a></p></header>
+<main id="main" tabindex="-1"><div id="status" class="sr" role="status" aria-live="polite"></div><div id="app"></div></main>
+<script>
+(()=>{
+const $=s=>document.querySelector(s),app=$('#app');
+const slug=(location.pathname.match(/\/book\/([a-z0-9-]+)/)||[])[1]||'';
+const api=async(m,p,b)=>{const r=await fetch('/api/public/'+slug+p,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||'Something went wrong. Please try again.');return j};
+const R=n=>'R'+Number(n).toLocaleString('en-ZA',{maximumFractionDigits:0});
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const S={step:0,cfg:null,branch:null,svc:[],staff:'any',date:'',slots:[],start:null,err:'',busy:false,done:null};
+const DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const addD=(d,n)=>{const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10)};
+const dowOf=d=>new Date(d+'T00:00:00Z').getUTCDay();
+const say=t=>{$('#status').textContent=t};
+function focusHead(){const h=app.querySelector('h2');if(h){h.setAttribute('tabindex','-1');h.focus({preventScroll:false})}}
+const price=v=>S.branch&&v.prices[S.branch]!=null?v.prices[S.branch]:Math.min(...Object.values(v.prices));
+const chosen=()=>S.cfg.services.filter(v=>S.svc.includes(v.id));
+const total=()=>chosen().reduce((a,v)=>a+price(v),0),mins=()=>chosen().reduce((a,v)=>a+v.dur,0);
+const steps=()=>S.cfg.branches.length>1?['Branch','Services','Stylist','Time','Details']:['Services','Stylist','Time','Details'];
+function stepName(){return steps()[S.step]}
+function head(){return `<ol class="steps" aria-label="Progress">${steps().map((s,i)=>`<li class="${i<=S.step?'on':''}"><span class="sr">${s}${i===S.step?' (current step)':''}</span></li>`).join('')}</ol>`}
+function bar(next,label,ok){return `<div class="bar"><div>${S.step>0?'<button class="btn" id="back">Back</button>':''}<span class="sum">${S.svc.length?`<b>${R(total())}</b> · ${mins()} min`:''}</span>${next?`<button class="btn pri" id="next" ${ok?'':'disabled'}>${label||'Continue'}</button>`:''}</div></div>`}
+function render(){
+  const n=stepName();let h=head(),next=true,label='Continue',ok=true;
+  if(n==='Branch'){h+=`<h2>Where would you like to come?</h2><div role="radiogroup" aria-label="Branch">${S.cfg.branches.map(b=>`<button class="opt" role="radio" aria-checked="${S.branch===b.id}" data-br="${b.id}"><span><b>${esc(b.name)}</b><small>${esc(b.address||b.city)}</small></span></button>`).join('')}</div>`;ok=!!S.branch}
+  else if(n==='Services'){const vs=S.cfg.services.filter(v=>v.branches.includes(S.branch));ok=S.svc.length>0;
+    const cats=[...new Set(vs.map(v=>v.cat))];h+=`<h2>What would you like done?</h2><p class="muted">Choose one or more. Prices include VAT.</p>`+cats.map(c=>`<div class="card"><h3 style="margin:0 0 10px;font-size:16px">${esc((S.cfg.cats.find(x=>x.id===c)||{}).name||c)}</h3>${vs.filter(v=>v.cat===c).map(v=>`<button class="opt" aria-pressed="${S.svc.includes(v.id)}" data-sv="${v.id}"><span><b>${esc(v.name)}</b><small>${v.dur} min</small></span><span class="p">${R(price(v))}</span></button>`).join('')}</div>`).join('')}
+  else if(n==='Stylist'){const sk=chosen().map(v=>v.skill);const st=S.cfg.staff.filter(x=>x.branch===S.branch&&sk.every(k=>x.skills.includes(k)));
+    h+=`<h2>Who would you like to see?</h2><button class="opt" aria-pressed="${S.staff==='any'}" data-st="any"><span><b>No preference</b><small>We will find the earliest time</small></span></button>`+st.map(x=>`<button class="opt" aria-pressed="${S.staff===x.id}" data-st="${x.id}"><span><b>${esc(x.name)}</b><small>${esc(x.title)}</small></span></button>`).join('')+(st.length?'':'<div class="msg">No single team member does all of these. Choose “No preference”, or book the services separately.</div>')}
+  else if(n==='Time'){const today=S.cfg.today,days=[];for(let i=0;i<=S.cfg.daysAhead&&days.length<28;i++){const d=addD(today,i);if(S.cfg.branches.find(b=>b.id===S.branch).open[dowOf(d)])days.push(d)}
+    if(!S.date)S.date=days[0]||today;
+    h+=`<h2>Pick a day and time</h2><div class="days" role="group" aria-label="Day">${days.map(d=>`<button class="opt" aria-pressed="${S.date===d}" data-dt="${d}"><small>${DN[dowOf(d)]}</small><b>${+d.slice(8)}</b><small>${MN[+d.slice(5,7)-1]}</small></button>`).join('')}</div><div id="slots" aria-live="polite">${S.loadingSlots?'<p class="muted">Checking availability…</p>':S.slots.length?`<div class="slots" role="group" aria-label="Available times">${S.slots.map(s=>`<button class="opt" aria-pressed="${S.start===s.t}" data-tm="${s.t}">${s.label}</button>`).join('')}</div>`:'<div class="msg">No times available on this day. Please pick another day above.</div>'}</div>`;ok=S.start!=null}
+  else{label=S.busy?'Booking…':'Confirm booking';ok=!S.busy;const d=S.form||{};
+    h+=`<h2>Your details</h2><div class="card"><div class="kv"><span>When</span><b>${esc(S.whenLabel||'')}</b></div><div class="kv"><span>Where</span><span>${esc(S.cfg.branches.find(b=>b.id===S.branch).name)}</span></div><div class="kv"><span>Services</span><span>${chosen().map(v=>esc(v.name)).join(', ')}</span></div><div class="kv"><span>Total</span><b>${R(total())}</b></div>${S.cfg.depositPct&&total()>=S.cfg.depositMin?`<p class="muted" style="margin:10px 0 0">A ${Math.round(S.cfg.depositPct*100)}% deposit secures this booking. It is deducted from your bill.</p>`:''}</div>
+    <form id="f" novalidate><label for="n">Full name</label><input id="n" type="text" autocomplete="name" required value="${esc(d.n||'')}"><label for="p">Mobile number</label><input id="p" type="tel" autocomplete="tel" inputmode="tel" required placeholder="082 555 0101" value="${esc(d.p||'')}"><label for="e">Email (optional)</label><input id="e" type="email" autocomplete="email" value="${esc(d.e||'')}"><label for="nt">Anything we should know? (optional)</label><textarea id="nt" rows="2" maxlength="300">${esc(d.nt||'')}</textarea>
+    <div class="hp" aria-hidden="true"><label for="w">Website</label><input id="w" type="text" tabindex="-1" autocomplete="off"></div>
+    <label class="chk" for="c"><input id="c" type="checkbox" ${d.c?'checked':''}><span>I agree that ${esc(S.cfg.name)} may store my details to manage this booking and contact me about it (POPIA).</span></label>
+    <label class="chk" for="m"><input id="m" type="checkbox" ${d.m?'checked':''}><span>Send me offers and reminders (optional, you can stop any time).</span></label></form>`}
+  if(S.err)h+=`<div class="msg bad" role="alert">${esc(S.err)}</div>`;
+  app.innerHTML=h+bar(next,label,ok);focusHeadOnce();bind();
+}
+let lastStep=-1;function focusHeadOnce(){if(lastStep!==S.step){lastStep=S.step;focusHead();say('Step '+(S.step+1)+' of '+steps().length+': '+stepName());scrollTo(0,0)}}
+function bind(){
+  app.querySelectorAll('[data-br]').forEach(b=>b.onclick=()=>{S.branch=b.dataset.br;S.svc=[];render()});
+  app.querySelectorAll('[data-sv]').forEach(b=>b.onclick=()=>{const i=b.dataset.sv,k=S.svc.indexOf(i);k<0?S.svc.push(i):S.svc.splice(k,1);S.start=null;S.slots=[];render();app.querySelector(`[data-sv="${i}"]`).focus()});
+  app.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{S.staff=b.dataset.st;S.start=null;render();app.querySelector(`[data-st="${b.dataset.st}"]`).focus()});
+  app.querySelectorAll('[data-dt]').forEach(b=>b.onclick=()=>{S.date=b.dataset.dt;S.start=null;loadSlots(b.dataset.dt)});
+  app.querySelectorAll('[data-tm]').forEach(b=>b.onclick=()=>{S.start=+b.dataset.tm;const s=S.slots.find(x=>x.t===S.start);S.whenLabel=new Date(S.date+'T00:00:00Z').toLocaleDateString('en-ZA',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})+' at '+s.label;render();app.querySelector(`[data-tm="${S.start}"]`).focus()});
+  const nx=$('#next'),bk=$('#back');if(bk)bk.onclick=()=>{S.err='';S.step--;if(stepName()==='Time')loadSlots(S.date,true,true);else render()};
+  if(nx)nx.onclick=async()=>{S.err='';if(stepName()==='Details')return submit();S.step++;if(stepName()==='Time'){S.date='';render();await loadSlots(S.date||undefined,true,true)}else render()};
+}
+async function loadSlots(d,keep,auto){
+  if(!d){const f=app.querySelector('[data-dt]');d=S.date||(f&&f.dataset.dt)}S.date=d;S.loadingSlots=true;S.slots=[];if(!keep)S.start=null;render();
+  const q=x=>api('GET',`/slots?branch=${S.branch}&svc=${S.svc.join(',')}&staff=${S.staff}&date=${x}`);
+  try{let r=await q(d);
+    if(!r.slots.length&&auto){const ds=[...app.querySelectorAll('[data-dt]')].map(b=>b.dataset.dt);for(let k=ds.indexOf(d)+1;k>0&&k<Math.min(ds.length,ds.indexOf(d)+15);k++){const r2=await q(ds[k]);if(r2.slots.length){S.date=ds[k];r=r2;break}}}
+    S.slots=r.slots;S.err='';say(r.slots.length+' times available')}catch(e){S.err=e.message}
+  S.loadingSlots=false;render();const on=app.querySelector('[data-dt][aria-pressed=true]');if(on&&on.scrollIntoView)on.scrollIntoView({inline:'center',block:'nearest'});
+}
+async function submit(){
+  const g=id=>$('#'+id);S.form={n:g('n').value.trim(),p:g('p').value.trim(),e:g('e').value.trim(),nt:g('nt').value,c:g('c').checked,m:g('m').checked};
+  if(S.form.n.length<2)S.err='Please enter your name.';else if(S.form.p.replace(/\D/g,'').length<9)S.err='Please enter a valid mobile number.';else if(!S.form.c)S.err='Please tick the box to agree before booking.';else S.err='';
+  if(S.err){render();const a=app.querySelector('.msg.bad');a&&a.scrollIntoView({block:'center'});return}
+  S.busy=true;render();
+  try{const r=await api('POST','/book',{branch:S.branch,svcIds:S.svc,staffId:S.staff,date:S.date,start:S.start,name:S.form.n,phone:S.form.p,email:S.form.e,notes:S.form.nt,consent:true,marketing:S.form.m,website:g('w')?g('w').value:''});
+    S.busy=false;S.done=r;try{history.replaceState(null,'',location.pathname+'?m='+r.ref+'.'+r.token)}catch(e){}if(r.payUrl&&!S.paying){S.paying=1}doneView(r)}
+  catch(e){S.busy=false;S.err=e.message;if(/just taken|no longer/i.test(e.message)){S.step=steps().indexOf('Time');S.start=null;await loadSlots(S.date,true);return}render()}
+}
+function doneView(r){
+  app.innerHTML=`<h2>${r.payUrl?'Almost there: pay your deposit':'You are booked'}</h2><div class="card" role="status"><div class="kv"><span>Reference</span><b>${esc(r.ref)}</b></div><div class="kv"><span>When</span><b>${esc(r.when)}</b></div><div class="kv"><span>With</span><span>${esc(r.staff)}</span></div><div class="kv"><span>Where</span><span>${esc(r.branch)}</span></div><div class="kv"><span>Services</span><span>${r.services.map(esc).join(', ')}</span></div><div class="kv"><span>Total</span><b>${R(r.total)}</b></div></div>
+  ${r.payUrl?`<p>Your slot is held. Pay the ${R(r.deposit)} deposit now to confirm it.</p><p><a class="btn pri" style="display:inline-block;text-decoration:none" href="${esc(r.payUrl)}">Pay ${R(r.deposit)} deposit</a></p>`:r.deposit?`<div class="msg">A ${R(r.deposit)} deposit is needed. We will contact you to arrange payment.</div>`:'<div class="msg ok">Your booking is confirmed. We will remind you before your appointment.</div>'}
+  <p class="muted">Bookmark this page to change or cancel your booking, or <a href="/account/${slug}">sign in to your account</a> to see all your bookings.</p>`;focusHead();say('Booking received')}
+async function manage(ref,tk,paid){
+  try{const r=await api('GET',`/booking?ref=${encodeURIComponent(ref)}&t=${encodeURIComponent(tk)}`);
+    app.innerHTML=`<h2>Your booking</h2>${paid?'<div class="msg ok" role="status">Thank you. If your payment went through, your booking will show as confirmed in a moment.</div>':''}<div class="card"><div class="kv"><span>Status</span><b>${esc(({booked:'Booked',confirmed:'Confirmed',cancelled:'Cancelled',completed:'Completed',checked_in:'Checked in',no_show:'Missed'})[r.status]||r.status)}</b></div><div class="kv"><span>When</span><b>${esc(r.when)}</b></div><div class="kv"><span>Where</span><span>${esc(r.branch)}</span></div><div class="kv"><span>With</span><span>${esc(r.staff||'')}</span></div><div class="kv"><span>Services</span><span>${r.services.map(esc).join(', ')}</span></div><div class="kv"><span>Total</span><b>${R(r.total)}</b></div>${r.deposit?`<div class="kv"><span>Deposit</span><span>${R(r.deposit)} · ${r.depositPaid?'paid':'not paid yet'}</span></div>`:''}</div>
+    ${r.cancellable?`<p class="muted">Free cancellation up to ${r.cancelHours} hours before. Inside that window your deposit may be kept.</p><button class="btn" id="cx">Cancel this booking</button>`:''}<div id="mm" role="status"></div>`;focusHead();
+    const cx=$('#cx');if(cx)cx.onclick=async()=>{if(!confirm('Cancel this booking?'))return;try{const c=await api('POST','/cancel',{ref,t:tk});$('#mm').innerHTML=`<div class="msg ok">Your booking is cancelled.${c.late&&c.depositPaid?' Your deposit is kept under our cancellation policy.':''}</div>`;cx.remove();say('Booking cancelled')}catch(e){$('#mm').innerHTML=`<div class="msg bad" role="alert">${esc(e.message)}</div>`}};
+  }catch(e){app.innerHTML=`<h2>Booking not found</h2><p>${esc(e.message)}</p>`}
+}
+(async()=>{
+  const q=new URLSearchParams(location.search),m=q.get('m');
+  try{S.cfg=await api('GET','/config');$('#biz').textContent=S.cfg.name;document.title='Book · '+S.cfg.name;$('#intro').textContent=S.cfg.text||'Pick your services and a time that suits you.';
+    $('#acc').href='/account/'+slug;try{const pf=JSON.parse(sessionStorage.getItem('bb.prefill')||'null');if(pf)S.form={n:pf.n,p:pf.p,e:pf.e}}catch(e){}
+    if(S.cfg.branches.length===1)S.branch=S.cfg.branches[0].id;
+    if(m&&m.includes('.')){const [ref,tk]=m.split('.');return manage(ref,tk,q.get('paid'))}
+    render();
+  }catch(e){app.innerHTML=`<div class="card"><h2>Online booking unavailable</h2><p>${esc(e.message)}</p></div>`}
+})();
+})();
+</script></body></html>

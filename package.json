@@ -1,0 +1,30 @@
+{
+  "name": "beautybusiness-dashboard",
+  "version": "1.0.0",
+  "description": "Salon management platform: bookings, clients, checkout, stock, payroll (SARS PAYE), double-entry accounting, packages & memberships, admin console.",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "build": "python3 build.py && node tools/make-checklist.js && cp index.html server/public/index.html",
+    "seed": "node tools/export-seed.js",
+    "test": "node --test tests/tax.test.js tests/api.test.js tests/booking.test.js tests/bankcsv.test.js tests/clientportal.test.js tests/backup.test.js tests/money.test.js tests/concurrency.test.js tests/security.test.js tests/monitoring.test.js tests/twoway.test.js tests/automations.test.js tests/relational.test.js tests/postgres.test.js",
+    "test:browser": "node tests/engine.browser.js && node tests/e2e-api.js && node tests/demo-smoke.js && node tests/demo-logic.js && node tests/demo-ui-flows.js && node tests/demo-login.js && node tests/demo-setup.js && node tests/keyboard.js && node tests/goals.js && node tests/drill.js && node tests/plan-features.js",
+    "test:a11y": "node tests/a11y.js",
+    "report": "node tools/test-report.js",
+    "scan": "node tools/security-scan.js",
+    "migrate:postgres": "node tools/migrate-to-postgres.js",
+    "test:postgres": "node tools/test-postgres.js",
+    "load": "node tools/load-test.js",
+    "test:all": "npm test && npm run test:browser && npm run test:a11y"
+  },
+  "devDependencies": {
+    "axe-core": "^4.10.0",
+    "playwright": "^1.48.0"
+  },
+  "optionalDependencies": {
+    "pg": "^8.23.1"
+  }
+}

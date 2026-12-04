@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My account</title>
+<style>
+:root{--bg:#faf7f5;--card:#fff;--ink:#241a20;--mut:#5e5158;--line:#e4dbd7;--acc:#a82f5b;--accink:#fff;--bad:#a4261f;--ok:#17613a;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#171216;--card:#221b21;--ink:#f3ecef;--mut:#b9aab1;--line:#3a2f37;--acc:#e0709a;--accink:#1b0f15;--bad:#ff9b94;--ok:#7fd8a4}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+a.skip{position:absolute;left:8px;top:-60px;background:var(--acc);color:var(--accink);padding:8px 12px;border-radius:8px;z-index:9}a.skip:focus{top:8px}
+header{padding:20px 16px 8px;max-width:640px;margin:0 auto;display:flex;gap:12px;align-items:center}header h1{font-size:22px;margin:0;flex:1}
+main{max-width:640px;margin:0 auto;padding:8px 16px 48px}h2{font-size:18px;margin:20px 0 10px}h2:focus{outline:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+label{display:block;font-weight:600;margin:12px 0 4px}input[type=text],input[type=tel],input[type=email]{width:100%;font:inherit;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
+input.code{font-size:26px;letter-spacing:.4em;text-align:center}
+.btn{font:inherit;font-weight:600;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:12px 18px;min-height:48px;cursor:pointer;text-decoration:none;display:inline-block}.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--accink)}.btn:disabled{opacity:.5}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.msg{padding:12px 14px;border-radius:10px;border:1.5px solid var(--line);margin:10px 0}.msg.bad{border-color:var(--bad);color:var(--bad)}.msg.ok{border-color:var(--ok);color:var(--ok)}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}.kv:last-child{border:0}.muted{color:var(--mut)}
+.pill{display:inline-block;font-size:13px;border:1px solid var(--line);border-radius:99px;padding:1px 10px;color:var(--mut)}
+.chk{display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:10px 0}.chk input{width:22px;height:22px;flex:none;margin-top:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.big{font-size:28px;font-weight:700}
+</style></head><body>
+<a class="skip" href="#main">Skip to content</a>
+<header><h1 id="biz">My account</h1><button class="btn" id="out" hidden>Sign out</button></header>
+<main id="main" tabindex="-1"><div id="status" class="sr" role="status" aria-live="polite"></div><div id="app"></div></main>
+<script>
+(()=>{
+const $=s=>document.querySelector(s),app=$('#app');
+const slug=(location.pathname.match(/\/account\/([a-z0-9-]+)/)||[])[1]||'';
+const KEY='bb.client.'+slug;let tok='';try{tok=sessionStorage.getItem(KEY)||''}catch(e){}
+const api=async(m,p,b)=>{const r=await fetch('/api/client/'+slug+p,{method:m,headers:{'Content-Type':'application/json',...(tok?{Authorization:'Bearer '+tok}:{})},body:b?JSON.stringify(b):undefined});let j={};try{j=await r.json()}catch(e){}if(!r.ok){const e=new Error(j.error||'Something went wrong. Please try again.');e.status=r.status;throw e}return j};
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const R=n=>'R'+Number(n).toLocaleString('en-ZA',{maximumFractionDigits:0});
+const say=t=>{$('#status').textContent=t};const head=()=>{const h=app.querySelector('h2');if(h){h.tabIndex=-1;h.focus()}};
+const ST={booked:'Booked',confirmed:'Confirmed',cancelled:'Cancelled',completed:'Completed',paid:'Completed',checked_in:'Checked in',no_show:'Missed'};
+let phone='';
+function loginView(msg,step,dev){
+  app.innerHTML=step==='code'?`<h2>Enter your code</h2><div class="card"><p>We sent a 6-digit code by SMS to <b>${esc(phone)}</b>.</p>${dev?`<div class="msg">Demo mode: your code is <b>${esc(dev)}</b>. In production it only arrives by SMS.</div>`:''}<form id="f"><label for="c">6-digit code</label><input id="c" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required><div class="row"><button class="btn pri">Sign in</button><button class="btn" type="button" id="re">Use a different number</button></div></form>${msg?`<div class="msg bad" role="alert">${esc(msg)}</div>`:''}</div>`
+  :`<h2>Sign in</h2><div class="card"><p>Enter the mobile number you booked with. We will text you a code. No password needed.</p><form id="f"><label for="p">Mobile number</label><input id="p" type="tel" autocomplete="tel" inputmode="tel" placeholder="082 555 0101" value="${esc(phone)}" required><div class="row"><button class="btn pri">Send me a code</button></div></form>${msg?`<div class="msg ${step==='sent'?'ok':'bad'}" role="${step==='sent'?'status':'alert'}">${esc(msg)}</div>`:''}<p class="muted">New here? <a href="/book/${slug}">Book your first appointment</a> and your account is created for you.</p></div>`;
+  head();const f=$('#f');
+  if(step==='code'){$('#c').focus();$('#re').onclick=()=>{phone='';loginView()};f.onsubmit=async e=>{e.preventDefault();try{const r=await api('POST','/login',{phone,code:$('#c').value});tok=r.token;try{sessionStorage.setItem(KEY,tok)}catch(x){}home()}catch(x){loginView(x.message,'code',dev)}}}
+  else f.onsubmit=async e=>{e.preventDefault();phone=$('#p').value.trim();try{const r=await api('POST','/code',{phone});loginView('', 'code',r.devCode)}catch(x){loginView(x.message)}}
+}
+async function home(){
+  let d;try{d=await api('GET','/me')}catch(e){if(e.status===401){tok='';try{sessionStorage.removeItem(KEY)}catch(x){}return loginView(tok?'':'')}app.innerHTML=`<div class="msg bad" role="alert">${esc(e.message)}</div>`;return}
+  document.title='My account · '+d.salon;$('#biz').textContent=d.salon;$('#out').hidden=false;
+  try{sessionStorage.setItem('bb.prefill',JSON.stringify({n:d.name,p:d.phone,e:d.email}))}catch(e){}
+  const bk=a=>`<div class="card"><div class="kv"><b>${esc(a.when)}</b><span class="pill">${esc(ST[a.status]||a.status)}</span></div><div class="kv"><span class="muted">Where</span><span>${esc(a.branch)}</span></div><div class="kv"><span class="muted">With</span><span>${esc(a.staff)}</span></div><div class="kv"><span class="muted">Services</span><span>${a.services.map(esc).join(', ')}</span></div><div class="kv"><span class="muted">Total</span><b>${R(a.total)}</b></div>${a.deposit?`<div class="kv"><span class="muted">Deposit</span><span>${R(a.deposit)} · ${a.depositPaid?'paid':'not paid yet'}</span></div>`:''}${a.cancellable?`<div class="row"><button class="btn" data-cx="${esc(a.id)}">Cancel booking</button></div>`:''}</div>`;
+  app.innerHTML=`<h2>Hello, ${esc(d.name.split(' ')[0])}</h2><div class="card"><div class="kv"><span>Loyalty points</span><span class="big">${d.points}</span></div><div class="kv"><span class="muted">Tier</span><span>${esc(d.tier)}</span></div><div class="kv"><span class="muted">Visits</span><span>${d.visits}</span></div><div class="row"><a class="btn pri" href="/book/${slug}">Book an appointment</a></div></div><div id="m" role="status"></div>
+  <h2>Upcoming</h2>${d.upcoming.length?d.upcoming.map(bk).join(''):'<div class="card muted">No upcoming bookings.</div>'}
+  ${d.packages.length?`<h2>Your packages</h2><div class="card">${d.packages.map(p=>`<div class="kv"><span>${esc(p.name)}</span><span><b>${p.left}</b> of ${p.sessions} left${p.expires?' · until '+esc(p.expires):''}</span></div>`).join('')}</div>`:''}
+  ${d.memberships.length?`<h2>Membership</h2><div class="card">${d.memberships.map(m=>`<div class="kv"><span>${esc(m.name)}</span><span>${R(m.fee)}/month · ${esc(m.status)}${m.nextBill?' · next '+esc(m.nextBill):''}</span></div>`).join('')}</div>`:''}
+  <h2>Past visits</h2>${d.history.length?d.history.map(bk).join(''):'<div class="card muted">Nothing yet.</div>'}
+  <h2>My details</h2><div class="card"><form id="df"><label for="n">Name</label><input id="n" type="text" autocomplete="name" value="${esc(d.name)}" required><label for="e">Email</label><input id="e" type="email" autocomplete="email" value="${esc(d.email)}"><label class="chk" for="mk"><input id="mk" type="checkbox" ${d.consent.marketing?'checked':''}><span>Send me offers and reminders. You can change this any time.</span></label><div class="row"><button class="btn pri">Save</button></div></form><p class="muted">Mobile number: ${esc(d.phone)}. To change it or have your data removed, please contact us.</p></div>`;
+  head();say('Signed in');
+  app.querySelectorAll('[data-cx]').forEach(b=>b.onclick=async()=>{if(!confirm(`Cancel this booking? Free cancellation is up to ${d.cancelHours} hours before.`))return;try{const r=await api('POST','/cancel',{ref:b.dataset.cx});await home();$('#m').innerHTML=`<div class="msg ok">Booking cancelled.${r.late&&r.depositPaid?' Your deposit is kept under our cancellation policy.':''}</div>`;say('Booking cancelled')}catch(e){$('#m').innerHTML=`<div class="msg bad" role="alert">${esc(e.message)}</div>`}});
+  $('#df').onsubmit=async e=>{e.preventDefault();try{await api('POST','/me',{name:$('#n').value,email:$('#e').value,marketing:$('#mk').checked});await home();$('#m').innerHTML='<div class="msg ok">Saved.</div>';say('Details saved')}catch(x){$('#m').innerHTML=`<div class="msg bad" role="alert">${esc(x.message)}</div>`}};
+}
+$('#out').onclick=()=>{tok='';try{sessionStorage.removeItem(KEY);sessionStorage.removeItem('bb.prefill')}catch(e){}$('#out').hidden=true;loginView();say('Signed out')};
+if(tok)home();else loginView();
+})();
+</script></body></html>
