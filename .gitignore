@@ -3,3 +3,7 @@ server/data/
 a11y_tmp/
 *.log
 *.tok
+
+*.bak
+*.pgdump
+.env
