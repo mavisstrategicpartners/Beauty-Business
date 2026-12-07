@@ -6,13 +6,21 @@
 - Owners choose and pay for a plan themselves under **Settings → Subscription**.
 
 ## The tiers (placeholders: you set the real prices and limits in `server/plans.js`)
-| Plan | Per month | Users | Branches | Automatic client messages | Card payments |
-|---|---|---|---|---|---|
-| Free trial (14 days) | R0 | 3 | 1 | yes | yes |
-| Starter | R590 | 3 | 1 | no | yes |
-| Growth | R1 490 | 10 | 3 | yes | yes |
-| Pro | R2 490 | unlimited | unlimited | yes | yes |
-Whether prices include VAT is for you and your accountant to decide. The server enforces users, branches, automations and card payments. "Reports" are not separately restricted yet.
+| | Free trial (14 days) | Starter R590 | Growth R1 490 | Pro R2 490 |
+|---|---|---|---|---|
+| Bookings, calendar, online booking page, clients, services, staff, stock, checkout and card payments | yes | yes | yes | yes |
+| Users | 3 | 3 | 10 | unlimited |
+| Branches | 1 | 1 | 3 | unlimited |
+| WhatsApp/SMS messages per month | 100 | 100 | 1 000 | 5 000 |
+| Automatic reminders, thank-yous, birthday and rebook messages | yes | no | yes | yes |
+| Marketing and client care | yes | no | yes | yes |
+| Packages and memberships | yes | no | yes | yes |
+| Payroll and commissions | yes | no | yes | yes |
+| Reports and analytics | yes | no | yes | yes |
+| Full accounting (manual journals, bank import, VAT) | no | no | no | yes |
+| Audit log and full data export | no | no | no | yes |
+| Support (a promise you must be able to keep) | email | email | email | priority |
+The server enforces every line (a locked module answers "402 Upgrade"); the browser shows an upgrade screen instead of the module. Sales still post to the books automatically on every plan; only manual journals, bank import and statements need Pro. Whether prices include VAT is for you and your accountant to decide. Allowances and prices are placeholders; WhatsApp costs you money per message, so check the numbers against Meta's current South African rates.
 
 ## How billing works
 1. The owner clicks a plan. The server creates a one-time checkout and sends the owner to PayFast with a **monthly recurring** subscription.
@@ -31,3 +39,14 @@ Do **not** set the older `PAYFAST_*` variables on a multi-business host: they wo
 
 ## Not tested against the real thing
 Everything above is tested with the built-in simulator and with signed test notifications. It has **not** been run against PayFast's sandbox or live system. Do a sandbox subscription end to end before charging anyone.
+
+## WhatsApp, email and SMS (platform sender)
+All businesses send through ONE WhatsApp Business sender that you own. Messages read "Message from <salon name>: ...". Client replies (1 = confirm, 2 = change, NO = cancel) are routed to the business that messaged that number last.
+1. Create a Meta business account, verify the business, add a WhatsApp Business phone number (Meta's WhatsApp Manager).
+2. Create one **utility message template** named `bb_message`, language English, body: `Message from {{1}}: {{2}}  Reply STOP to stop.` Meta must approve it, and may refuse a template that is mostly variables. If they do, reword it with more fixed text.
+3. Create a system user token and note the Phone number ID, the App secret, and choose a verify token.
+4. Render settings: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (and optionally `WHATSAPP_TEMPLATE`, `WHATSAPP_LANG`).
+5. In Meta, set the webhook callback to `https://YOUR-DOMAIN/api/webhooks/whatsapp` with your verify token and subscribe to `messages`.
+Email (needed for password resets): create a Resend account, verify your sending domain, and set `EMAIL_API_KEY` and `EMAIL_FROM`. SMS is not connected to any provider yet.
+In production a channel with no credentials FAILS visibly (the message is marked failed and an alert is raised) rather than pretending to send.
+Not tested against the real Meta or Resend services from here; tested with simulated provider answers.

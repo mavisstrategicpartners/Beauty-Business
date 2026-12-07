@@ -49,10 +49,19 @@ module.exports=function(ctx){
     return {plan:tn.plan,label:p.label,price:p.price,status:s?s.status:'legacy',tenantStatus:tn.status,
       trialEnds:s&&s.trial_ends||null,trialDaysLeft:s&&s.status==='trial'&&s.trial_ends?Math.max(0,Math.ceil((s.trial_ends-now)/DAY)):null,
       graceEnds:s&&s.grace_ends||null,paidUntil:s&&s.paid_until||null,lastPaid:s&&s.last_paid||null,
-      limits:{users:p.users,branches:p.branches},features:{card:p.card,autos:p.autos},usage:{users,branches},
-      tiers:Plans.PAID.map(n=>({id:n,...Plans.PLANS[n]})),billing:pf().mode};
+      limits:{users:p.users,branches:p.branches,msgs:p.msgs},features:Object.fromEntries(Object.keys(Plans.FEATURES).concat('card').map(k=>[k,!!p[k]])),support:p.support,usage:{users,branches,msgs:msgsUsed(t)},
+      tiers:Plans.PAID.map(n=>({id:n,...Plans.PLANS[n]})),featureNames:Plans.FEATURES,billing:pf().mode};
   }
   const allows=(t,feature)=>{const tn=tenant(t);return !!(tn&&Plans.of(tn.plan)[feature])};
+  /* throws a clear "upgrade" answer when the plan lacks a feature */
+  function need(t,feature){
+    if(allows(t,feature))return;const min=Plans.minPlan(feature);
+    throw fail(402,`${Plans.FEATURES[feature]||feature} ${Plans.FEATURES[feature]?'is':'are'} part of the ${min} plan and above. Upgrade under Settings → Subscription.`,{upgrade:min,feature});
+  }
+  const monthStart=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),1).getTime()};
+  const msgsUsed=(t)=>db.prepare("SELECT COUNT(*) c FROM outbox WHERE tenant_id=? AND channel IN ('whatsapp','sms') AND status!='dead' AND created>=?").get(t,monthStart()).c;
+  /* monthly WhatsApp/SMS allowance per plan (null = unlimited) */
+  const msgQuota=(t)=>{const tn=tenant(t);return tn&&t!=='platform'?Plans.of(tn.plan).msgs:null};
   function checkUsers(t){
     const tn=tenant(t);if(!tn||t==='platform')return;const p=Plans.of(tn.plan);if(p.users==null)return;
     const n=db.prepare('SELECT COUNT(*) c FROM users WHERE tenant_id=? AND active=1').get(t).c;
@@ -205,5 +214,5 @@ module.exports=function(ctx){
       return applyEvent({tenantId:co.tenant_id,plan:co.plan,status:'COMPLETE',pfId:'sim_'+co.id,amount:co.amount,token:'simtok_'+co.tenant_id,checkoutId:co.id})},{pub:true});
     R('GET','/api/admin/subscriptions/:id/events',async(c)=>{need(['admin'])(c.user);return {events:db.prepare('SELECT ts,kind,amount,detail FROM sub_events WHERE tenant_id=? ORDER BY ts DESC LIMIT 50').all(c.params.id)}});
   }
-  return {summary,allows,checkUsers,checkBranches,startTrial,comp,reactivate,billing,register,page,applyEvent,verifyItn,row,platformPF:pf};
+  return {summary,allows,need,msgQuota,msgsUsed,checkUsers,checkBranches,startTrial,comp,reactivate,billing,register,page,applyEvent,verifyItn,row,platformPF:pf};
 };

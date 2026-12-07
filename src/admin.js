@@ -124,9 +124,20 @@ function apiSubscriptionCard(){
     ${d.lastPaid?`<div class="kv"><span class="muted">Last payment</span><b>${esc(when(d.lastPaid))}</b></div>`:''}
     ${d.status==='past_due'?`<div class="kv"><span class="muted">Access ends</span><b>${esc(when(d.graceEnds))}</b></div>`:''}
     <div class="kv"><span class="muted">Users</span><b>${d.usage.users} of ${lim(d.limits.users)}</b></div><div class="kv"><span class="muted">Branches</span><b>${d.usage.branches} of ${lim(d.limits.branches)}</b></div>
-    <div class="kv"><span class="muted">Automatic client messages</span><b>${d.features.autos?'Included':'Not in this plan'}</b></div>`;
-  const tiers=billed?`<div class="grid g3" style="margin-top:12px">${d.tiers.map(t=>`<div class="card"><div class="card-b stack"><b>${esc(t.label)}</b><div><span style="font-size:1.4em;font-weight:700">${R(t.price)}</span> <span class="muted sm">per month</span></div><div class="sm muted">${esc(t.blurb)}</div>${ui.role==='owner'?(d.plan===t.id&&d.status==='active'?pill('Your plan','good'):btn(d.plan===t.id?'Pay for this plan':'Choose '+t.label,'sub_buy',{c:'pri',d:{p:t.id}})):''}</div></div>`).join('')}</div>
+    <div class="kv"><span class="muted">WhatsApp/SMS messages this month</span><b>${d.usage.msgs} of ${lim(d.limits.msgs)}</b></div>`;
+  const tiers=billed?`<div class="grid g3" style="margin-top:12px">${d.tiers.map(t=>`<div class="card"><div class="card-b stack"><b>${esc(t.label)}</b><div><span style="font-size:1.4em;font-weight:700">${R(t.price)}</span> <span class="muted sm">per month</span></div><div class="sm muted">${esc(t.blurb)}</div><ul class="sm" style="list-style:none;padding:0;margin:0;display:grid;gap:4px"><li>${t.users==null?'Unlimited users':t.users+' users'}</li><li>${t.branches==null?'Unlimited branches':t.branches+' branch'+(t.branches===1?'':'es')}</li><li>${t.msgs.toLocaleString('en-ZA')} WhatsApp/SMS messages a month</li>${Object.entries(d.featureNames).map(([k,n])=>`<li style="${t[k]?'':'opacity:.5'}"><span aria-hidden="true">${t[k]?'✔':'—'}</span> ${esc(n)}<span class="sr-only">${t[k]?' included':' not included'}</span></li>`).join('')}<li>${esc(t.support)} support</li></ul>${ui.role==='owner'?(d.plan===t.id&&d.status==='active'?pill('Your plan','good'):btn(d.plan===t.id?'Pay for this plan':'Choose '+t.label,'sub_buy',{c:'pri',d:{p:t.id}})):''}</div></div>`).join('')}</div>
     <p class="xs muted" style="margin-top:8px">Payment is by card through PayFast, taken automatically every month. ${d.billing==='off'?'<b>Online payment is not switched on yet.</b> Contact the platform administrator.':d.billing==='simulated'?'<b>Demo mode: no real card is charged.</b>':''} Cancel any time in your PayFast account; the plan then runs to the end of the month already paid.</p>`:'<p class="sm muted" style="margin-top:12px">Your account is complimentary, so there is nothing to pay.</p>';
   return card('Subscription',`<div style="padding:12px 16px">${cur}${tiers}</div>`);
 }
 ACT.sub_buy=async el=>{const r=await apiFetch('POST','/api/subscription/checkout',{plan:el.dataset.p});if(!r.ok)return toast(r.data.error,'bad');location.href=r.data.url};
+
+/* ---- locked modules: what a plan does not include ---- */
+const VIEW_FEATURE={care:'care',packages:'packages',payroll:'payroll',reports:'reports',accounting:'accounting'};
+function planLock(view){
+  if(!API.on||ui.role==='admin')return null;const f=VIEW_FEATURE[view]||(view==='audit'?'audit':null);if(!f)return null;
+  const d=adm('sub','/api/subscription');if(!d||d.error||d.features[f])return null;return f;
+}
+function upsell(f){
+  const d=adm('sub','/api/subscription'),name=(d.featureNames||{})[f]||f,min=(d.tiers.find(t=>t.id==='Starter'&&t[f])||d.tiers.find(t=>t.id==='Growth'&&t[f])||d.tiers.find(t=>t[f])||{label:'Pro',price:2490,id:'Pro'});
+  return pageH(name,'Not part of your current plan')+card('',`<div style="padding:28px 20px;text-align:center;max-width:520px;margin:0 auto"><div style="font-size:2em" aria-hidden="true">${ico('lock')}</div><h2 style="margin:8px 0">${esc(name)}</h2><p class="muted">This is part of the <b>${esc(min.label)}</b> plan (${R(min.price)} per month) and above. You are on <b>${esc(d.label)}</b>.</p>${ui.role==='owner'?btn('See plans and upgrade','sub_go',{c:'pri'}):'<p class="sm muted">Ask the business owner to upgrade.</p>'}</div>`);
+}

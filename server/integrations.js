@@ -6,27 +6,61 @@ const crypto=require('node:crypto');
 const {rid}=require('./db');
 const MAX_ATTEMPTS=4,BACKOFF=[0,60e3,5*60e3,30*60e3];
 const hashN=(s)=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h};
+/* Per-database settings: simulate (dev/demo only) and the monthly message allowance of a business's plan. */
+const CTX=new WeakMap();
+const configure=(db,o)=>CTX.set(db,o);
+const ctxOf=(db)=>CTX.get(db)||{simulate:true};
+/* In production a channel with no provider credentials FAILS visibly (message goes to 'dead', an alert is raised)
+   instead of pretending to send. */
+const NOT_CONNECTED=(what)=>({ok:false,permanent:true,err:`${what} is not connected on this platform yet`});
+const e164=(n)=>{let d=String(n||'').replace(/[^\d+]/g,'');if(d.startsWith('+'))d=d.slice(1);if(d.startsWith('00'))d=d.slice(2);if(/^0\d{9}$/.test(d))d='27'+d.slice(1);return /^\d{9,15}$/.test(d)?d:null};
+const tname=(db,t)=>{const r=db.prepare('SELECT name FROM tenants WHERE id=?').get(t);return r&&r.name||'BeautyBusiness'};
+const waParam=(x,max)=>String(x||'').replace(/[\r\n\t]+/g,' ').replace(/ {5,}/g,'    ').trim().slice(0,max);   // WhatsApp refuses newlines, tabs and long runs of spaces in a template variable
+// provider answers: server errors and rate limits are retried, everything else is permanent
+async function httpSend(url,init,pick){
+  let r;try{r=await fetch(url,{...init,signal:AbortSignal.timeout(10000)})}catch(e){return {ok:false,err:'Provider unreachable: '+e.message}}
+  let j={};try{j=await r.json()}catch{}
+  if(r.ok){const id=pick(j);return id?{ok:true,providerId:id}:{ok:false,err:'Provider gave no message id'}}
+  const msg=(j.error&&(j.error.message||j.error))||j.message||('HTTP '+r.status);
+  return {ok:false,permanent:!(r.status>=500||r.status===429),err:String(msg).slice(0,200)};
+}
+/* WhatsApp Cloud API (Meta), ONE platform sender for every business. Business-started messages must use an approved
+   template. One generic utility template is used with two variables: the salon's name and the message text, e.g.
+   "Message from {{1}}: {{2}}  Reply STOP to stop." */
+const waCfg=()=>({token:process.env.WHATSAPP_TOKEN||'',phone:process.env.WHATSAPP_PHONE_ID||'',template:process.env.WHATSAPP_TEMPLATE||'bb_message',lang:process.env.WHATSAPP_LANG||'en',ver:process.env.WHATSAPP_API_VERSION||'v21.0'});
 const ADAPTERS={
-  whatsapp:{name:'WhatsApp Business (simulated)',async send(m){
-    if(!/^\+?\d{9,15}$/.test(m.to_addr.replace(/\s/g,'')))return {ok:false,permanent:true,err:'Invalid phone number'};
-    if(hashN(m.id)%23===0)return {ok:false,err:'Provider timeout'};
-    return {ok:true,providerId:'wamid.'+crypto.randomBytes(8).toString('hex')}}},
-  email:{name:'Email (simulated SMTP)',async send(m){
+  whatsapp:{name:'WhatsApp Business',async send(m,x={}){
+    const to=e164(m.to_addr);if(!to)return {ok:false,permanent:true,err:'Invalid phone number'};
+    const c=waCfg();
+    if(!c.token||!c.phone){
+      if(!x.simulate)return NOT_CONNECTED('WhatsApp');
+      if(hashN(m.id)%23===0)return {ok:false,err:'Provider timeout'};
+      return {ok:true,providerId:'wamid.'+crypto.randomBytes(8).toString('hex')}}
+    const body={messaging_product:'whatsapp',to,type:'template',template:{name:c.template,language:{code:c.lang},components:[{type:'body',parameters:[{type:'text',text:waParam(tname(x.db,m.tenant_id),60)},{type:'text',text:waParam(m.body,900)}]}]}};
+    return httpSend(`https://graph.facebook.com/${c.ver}/${c.phone}/messages`,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+c.token},body:JSON.stringify(body)},j=>j.messages&&j.messages[0]&&j.messages[0].id);
+  }},
+  /* Email through a transactional provider's HTTP API (Resend). Needed for password resets and notices. */
+  email:{name:'Email',async send(m,x={}){
     if(!/^\S+@\S+\.\S+$/.test(m.to_addr))return {ok:false,permanent:true,err:'Invalid email address'};
-    return {ok:true,providerId:'msg_'+crypto.randomBytes(8).toString('hex')}}},
-  sms:{name:'SMS (simulated)',async send(m){return {ok:true,providerId:'sms_'+crypto.randomBytes(6).toString('hex')}}},
+    const key=process.env.EMAIL_API_KEY||'',from=process.env.EMAIL_FROM||'';
+    if(!key||!from){if(!x.simulate)return NOT_CONNECTED('Email');return {ok:true,providerId:'msg_'+crypto.randomBytes(8).toString('hex')}}
+    const subject=m.tenant_id==='platform'?'BeautyBusiness':tname(x.db,m.tenant_id);
+    return httpSend('https://api.resend.com/emails',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({from,to:[m.to_addr],subject,text:m.body})},j=>j.id);
+  }},
+  sms:{name:'SMS',async send(m,x={}){if(!x.simulate)return NOT_CONNECTED('SMS');return {ok:true,providerId:'sms_'+crypto.randomBytes(6).toString('hex')}}},
 };
 function enqueue(db,tenant,{channel,to,body,idem}){
   if(!ADAPTERS[channel])return {error:'Unknown channel'};
   const ex=db.prepare('SELECT * FROM outbox WHERE tenant_id=? AND idem=?').get(tenant,idem);
   if(ex)return {duplicate:true,message:ex};              // duplicate prevention: same key is never queued twice
+  const x=ctxOf(db);if(x.quota&&(channel==='whatsapp'||channel==='sms')){const q=x.quota(tenant);if(q!=null&&x.used(tenant)>=q)return {error:`The monthly allowance of ${q} WhatsApp/SMS messages is used up. Upgrade your plan for more.`,allowance:true}}
   const id=rid('o_'),now=Date.now();
   db.prepare('INSERT INTO outbox(id,tenant_id,channel,to_addr,body,idem,status,created,updated) VALUES(?,?,?,?,?,?,?,?,?)').run(id,tenant,channel,to,body,idem,'queued',now,now);
   return {message:db.prepare('SELECT * FROM outbox WHERE id=?').get(id)};
 }
 async function deliver(db,id){
   const m=db.prepare('SELECT * FROM outbox WHERE id=?').get(id);if(!m||m.status==='sent'||m.status==='delivered'||m.status==='dead')return m;
-  const r=await ADAPTERS[m.channel].send(m),att=m.attempts+1,now=Date.now();
+  const r=await ADAPTERS[m.channel].send(m,{db,simulate:ctxOf(db).simulate!==false}),att=m.attempts+1,now=Date.now();
   if(r.ok)db.prepare("UPDATE outbox SET status='sent',attempts=?,provider_id=?,err=NULL,updated=? WHERE id=?").run(att,r.providerId,now,id);
   else if(r.permanent||att>=MAX_ATTEMPTS)db.prepare("UPDATE outbox SET status='dead',attempts=?,err=?,updated=? WHERE id=?").run(att,r.err,now,id);
   else db.prepare("UPDATE outbox SET status='retry',attempts=?,err=?,next_at=?,updated=? WHERE id=?").run(att,r.err,now+BACKOFF[att]||60e3,now,id);
@@ -124,4 +158,4 @@ const INTEGRATIONS=[
   {id:'bank',name:'Bank feed',mode:'simulated (CSV import)',needs:'Bank/aggregator API agreement'},
   {id:'accounting',name:'Accounting export',mode:'built in (CSV)',needs:'Optional: Xero / Sage connector'},
 ];
-module.exports={enqueue,deliver,pump,receipt,charge,parseBankCsv,INTEGRATIONS,ADAPTERS};
+module.exports={configure,e164,enqueue,deliver,pump,receipt,charge,parseBankCsv,INTEGRATIONS,ADAPTERS};

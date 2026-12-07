@@ -38,6 +38,9 @@ Do NOT use Vercel: the server runs timed jobs (reminders every 15 min, backups) 
 ## Subscriptions (many businesses paying you)
 See `docs/SUBSCRIPTIONS.md` for tiers, billing, and the `PLATFORM_PAYFAST_*` settings. Only the platform administrator can create businesses.
 
+## Messaging
+WhatsApp and email settings are in `docs/SUBSCRIPTIONS.md` (last section). Email must work before launch: password resets depend on it.
+
 ## Security before real customers
 - Strong, unique `BB_ADMIN_PASSWORD`; change it on first login. Keep `BB_SECRET` safe.
 - `BB_DEMO` and `BB_DEV` never set. Only https. `BB_TRUST_PROXY=1` behind Render.

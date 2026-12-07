@@ -10,7 +10,7 @@
     "start": "node server/server.js",
     "build": "python3 build.py && node tools/make-checklist.js",
     "seed": "node tools/export-seed.js",
-    "test": "node --test tests/tax.test.js tests/api.test.js tests/booking.test.js tests/bankcsv.test.js tests/clientportal.test.js tests/backup.test.js tests/money.test.js tests/concurrency.test.js tests/security.test.js tests/monitoring.test.js tests/twoway.test.js tests/automations.test.js tests/relational.test.js tests/postgres.test.js tests/subscription.test.js",
+    "test": "node --test tests/tax.test.js tests/api.test.js tests/booking.test.js tests/bankcsv.test.js tests/clientportal.test.js tests/backup.test.js tests/money.test.js tests/concurrency.test.js tests/security.test.js tests/monitoring.test.js tests/twoway.test.js tests/automations.test.js tests/relational.test.js tests/postgres.test.js tests/subscription.test.js tests/messaging-plans.test.js",
     "test:browser": "node tests/engine.browser.js && node tests/e2e-api.js && node tests/demo-smoke.js && node tests/demo-logic.js && node tests/demo-ui-flows.js && node tests/demo-login.js && node tests/demo-setup.js && node tests/keyboard.js && node tests/goals.js && node tests/drill.js && node tests/plan-features.js && node tests/subscription-ui.js",
     "test:a11y": "node tests/a11y.js",
     "report": "node tools/test-report.js",

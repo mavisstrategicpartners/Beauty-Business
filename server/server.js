@@ -72,7 +72,7 @@ function createApp(opts={}){
     Audit.append(db,'platform',{action:'Platform created',detail:'First run'});
     if(cfg.demo&&fs.existsSync(seedFile)){
       const seedJ=JSON.parse(fs.readFileSync(seedFile,'utf8')),seed=seedJ.state;delete seed.tenants;delete seed.audit;rollDemoDates(seed,seedJ.today);
-      db.prepare("INSERT INTO tenants(id,name,plan,status,created,slug) VALUES('t1','Ubuhle Hair & Beauty','Growth','active',?,'ubuhle')").run(now);
+      db.prepare("INSERT INTO tenants(id,name,plan,status,created,slug) VALUES('t1','Ubuhle Hair & Beauty','Pro','active',?,'ubuhle')").run(now);
       seed.settings.online={...Booking.DEFAULT_ONLINE,enabled:true};
       Store.seedTenant(db,'t1',seed);
       const pw=process.env.BB_DEMO_PASSWORD||'Salon#2026';
@@ -87,7 +87,7 @@ function createApp(opts={}){
   const https=/^https:/.test(cfg.publicUrl||'');
   const SEC={...(https?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),'Permissions-Policy':'camera=(), microphone=(), geolocation=()','Cross-Origin-Opener-Policy':'same-origin','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY',
     'Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"};
-  const readBody=(req,max=8e6)=>new Promise((res,rej)=>{let n=0;const ch=[];req.on('data',c=>{n+=c.length;if(n>max){rej(Object.assign(new Error('Request too large'),{code:413}));req.destroy()}else ch.push(c)});req.on('end',()=>{try{const txt=Buffer.concat(ch).toString();res(/x-www-form-urlencoded/.test(req.headers['content-type']||'')?{__raw:txt}:(ch.length?JSON.parse(txt):{}))}catch{rej(Object.assign(new Error('Invalid JSON'),{code:400}))}});req.on('error',rej)});
+  const readBody=(req,max=8e6)=>new Promise((res,rej)=>{let n=0;const ch=[];req.on('data',c=>{n+=c.length;if(n>max){rej(Object.assign(new Error('Request too large'),{code:413}));req.destroy()}else ch.push(c)});req.on('end',()=>{try{const txt=Buffer.concat(ch).toString();res(/x-www-form-urlencoded/.test(req.headers['content-type']||'')?{__raw:txt}:(ch.length?Object.defineProperty(JSON.parse(txt),'__raw',{value:txt,enumerable:false}):{}))}catch{rej(Object.assign(new Error('Invalid JSON'),{code:400}))}});req.on('error',rej)});
   const fail=(code,message,extra)=>Object.assign(new Error(message),{code,extra});
   const limited=(ip)=>{const now=Date.now(),a=(hits.get(ip)||[]).filter(t=>now-t<60e3);a.push(now);hits.set(ip,a);return a.length>(cfg.rate??40)};
   const who=(u)=>({userId:u.id,who:u.name,role:u.role});
@@ -128,6 +128,9 @@ function createApp(opts={}){
         counts.push(`${k} edited`);touched.add(k);
       }
     }
+    {const KEYF={payruns:'payroll',pkgDefs:'packages',memDefs:'packages',pkgs:'packages',members:'packages',campaigns:'care',statements:'accounting',autos:'autos'};
+     for(const k of touched)if(KEYF[k])Sub.need(t,KEYF[k]);
+     for(const id of changed.journals||[]){const j=next.journals.find(x=>x.id===id);if(j&&j.src==='manual'&&!cur.journals.some(x=>x.id===id))Sub.need(t,'accounting')}}   // manual journals belong to the accounting plan; automatic postings from sales are never blocked
     if(touched.has('branchesCfg'))Sub.checkBranches(t,((next.branchesCfg||{}).list||[]).length);
     // role/branch rules on the individual records that changed
     const lock=P.BRANCH_LOCKED.includes(role)&&user.branch;
@@ -171,7 +174,7 @@ function createApp(opts={}){
   /* ---------- router ---------- */
   const routes=[];const R=(m,p,f,o={})=>routes.push({m,re:new RegExp('^'+p.replace(/:(\w+)/g,'(?<$1>[^/]+)')+'$'),f,o});
   const need=(roles)=>(u)=>{if(!roles.includes(u.role))throw fail(403,'Your role does not allow this.')};
-  Sub=require('./subscription')({db,cfg,fail,Audit,INT,Mon,Auth});Sub.register(R,need);
+  Sub=require('./subscription')({db,cfg,fail,Audit,INT,Mon,Auth});Sub.register(R,need);INT.configure(db,{simulate:!!(cfg.dev||cfg.demo),quota:Sub.msgQuota,used:Sub.msgsUsed});
 
 
   /* ---------- PayFast ---------- */
@@ -246,8 +249,8 @@ function createApp(opts={}){
   R('PUT','/api/state',async(c)=>{if(c.user.role==='admin')throw fail(403,'Platform administrators can\'t change a business\'s records.');return applyPatches(c.user,c.body)});
   R('POST','/api/seq',async(c)=>{if(c.user.role==='admin')throw fail(403,'No.');const k=String(c.body.key||'');if(!/^[A-Za-z]{1,4}$/.test(k))throw fail(400,'Bad key');return {n:Store.seqNext(db,c.user.tenant_id,k)}});
 
-  R('GET','/api/audit',async(c)=>{need(['owner','admin','finance'])(c.user);const t=targetTenant(c.user,c.q);return {rows:Audit.list(db,t,Math.min(+c.q.limit||100,500),+c.q.offset||0),verify:Audit.verify(db,t)}});
-  R('GET','/api/audit/verify',async(c)=>{need(['owner','admin','finance'])(c.user);return Audit.verify(db,targetTenant(c.user,c.q))});
+  R('GET','/api/audit',async(c)=>{need(['owner','admin','finance'])(c.user);const t=targetTenant(c.user,c.q);if(c.user.role!=='admin')Sub.need(t,'audit');return {rows:Audit.list(db,t,Math.min(+c.q.limit||100,500),+c.q.offset||0),verify:Audit.verify(db,t)}});
+  R('GET','/api/audit/verify',async(c)=>{need(['owner','admin','finance'])(c.user);if(c.user.role!=='admin')Sub.need(c.user.tenant_id,'audit');return Audit.verify(db,targetTenant(c.user,c.q))});
 
   R('GET','/api/users',async(c)=>{need(['owner','admin'])(c.user);return {users:db.prepare('SELECT * FROM users WHERE tenant_id=? ORDER BY created').all(targetTenant(c.user,c.q)).map(userRow)}});
   R('POST','/api/users',async(c)=>newUser(c.user,c.body,c.q));
@@ -286,9 +289,23 @@ function createApp(opts={}){
   const keyOk=(c)=>{const a=Buffer.from(String(c.req.headers['x-webhook-key']||'')),b=Buffer.from(String(cfg.webhookKey));return a.length===b.length&&require('node:crypto').timingSafeEqual(a,b)};
   // client replies from the SMS/WhatsApp provider: "1" confirms, "2" asks to reschedule, "NO" cancels (see server/twoway.js)
   R('POST','/api/webhooks/inbound',async(c)=>{if(!keyOk(c))throw fail(401,'Bad webhook key');return Twoway.handle(db,c.body||{})},{pub:true});
+  /* WhatsApp Cloud API webhook (Meta): delivery receipts and client replies. The signature is checked with the app secret. */
+  R('POST','/api/webhooks/whatsapp',async(c)=>{
+    const secret=process.env.WHATSAPP_APP_SECRET||'';const sig=String(c.req.headers['x-hub-signature-256']||'');
+    const want='sha256='+crypto.createHmac('sha256',secret).update(c.body.__raw||'').digest('hex');
+    if(!secret||sig.length!==want.length||!crypto.timingSafeEqual(Buffer.from(sig),Buffer.from(want)))throw fail(401,'Bad signature');
+    let recent=null;
+    for(const en of c.body.entry||[])for(const ch of en.changes||[]){const v=ch.value||{};
+      for(const st of v.statuses||[]){if(['delivered','read','failed'].includes(st.status))INT.receipt(db,st.id,st.status)}
+      for(const m of v.messages||[]){if(m.type!=='text'||!m.text)continue;
+        recent=recent||db.prepare("SELECT tenant_id,to_addr FROM outbox WHERE channel='whatsapp' ORDER BY created DESC LIMIT 500").all();
+        const hit=recent.find(r=>INT.e164(r.to_addr)===String(m.from));if(!hit)continue;     // a reply belongs to the business that messaged this number last
+        const t=db.prepare('SELECT slug FROM tenants WHERE id=?').get(hit.tenant_id);if(!t||!t.slug)continue;
+        try{await Twoway.handle(db,{slug:t.slug,from:'+'+m.from,text:m.text.body,id:m.id,channel:'whatsapp'})}catch(e){Mon.log(db,'warn','wa_inbound_failed',e.message,hit.tenant_id)}}}
+    return {ok:true}},{pub:true});
   R('POST','/api/webhooks/receipt',async(c)=>{if(!keyOk(c))throw fail(401,'Bad webhook key');const r=INT.receipt(db,c.body.providerId,c.body.status);if(r.error)throw fail(400,r.error);return r},{pub:true});
   R('POST','/api/payments/charge',async(c)=>{need(['owner','manager','reception','finance'])(c.user);const a=+c.body.amount;if(!(a>0)||!c.body.ref)throw fail(400,'Amount and reference are required');return INT.charge(c.user.tenant_id+':'+c.body.ref,a)});
-  R('POST','/api/bank/import',async(c)=>{need(['owner','finance'])(c.user);const p=INT.parseBankCsv(String(c.body.csv||'').slice(0,2e6));if(p.detected.error)throw fail(400,p.detected.error);
+  R('POST','/api/bank/import',async(c)=>{need(['owner','finance'])(c.user);Sub.need(c.user.tenant_id,'accounting');const p=INT.parseBankCsv(String(c.body.csv||'').slice(0,2e6));if(p.detected.error)throw fail(400,p.detected.error);
     const seen=new Map();const lines=p.lines.map(l=>{const base=c.user.tenant_id+l.date+l.desc+l.amt,n=(seen.get(base)||0)+1;seen.set(base,n);   // two identical lines on one day are two real transactions: number them
       return {...l,id:'BK'+crypto.createHash('sha1').update(base+(n>1?'#'+n:'')).digest('hex').slice(0,10)}});
     return {lines,skipped:p.skipped,detected:p.detected}});
@@ -307,7 +324,7 @@ function createApp(opts={}){
     return {ok:intact&&!errs.length,intact,problems:errs.slice(0,10)}});
   R('POST','/api/admin/file-backup',async(c)=>{need(['admin'])(c.user);if(!cfg.dbIsFile&&cfg.dbKind!=='postgres')throw fail(400,'This server has no database to back up');
     const r=Backup.fileBackup(db,cfg.backupDir,{keep:cfg.backupKeep,label:'manual'});const v=Backup.verifyFile(r.file,db);return {...r,verified:v}});
-  R('GET','/api/export',async(c)=>{need(['owner'])(c.user);Audit.append(db,c.user.tenant_id,{...who(c.user),action:'Full data export'});return {exportedAt:new Date().toISOString(),business:c.user.tname,data:Store.loadAll(db,c.user.tenant_id)}});
+  R('GET','/api/export',async(c)=>{need(['owner'])(c.user);Sub.need(c.user.tenant_id,'audit');Audit.append(db,c.user.tenant_id,{...who(c.user),action:'Full data export'});return {exportedAt:new Date().toISOString(),business:c.user.tname,data:Store.loadAll(db,c.user.tenant_id)}});
 
   /* ---------- monitoring ---------- */
   R('GET','/healthz',async(c)=>{try{db.prepare('SELECT 1').get()}catch{throw fail(503,'database unavailable')}return {ok:true,uptime:Math.round((Date.now()-started)/1000)}},{pub:true});
@@ -366,6 +383,9 @@ function createApp(opts={}){
   }
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://x');
+    if(url.pathname==='/api/webhooks/whatsapp'&&req.method==='GET'){   // Meta's one-time subscription check
+      const tok=process.env.WHATSAPP_VERIFY_TOKEN||'',ok=tok&&url.searchParams.get('hub.mode')==='subscribe'&&url.searchParams.get('hub.verify_token')===tok;
+      res.writeHead(ok?200:403,{'Content-Type':'text/plain',...SEC});return res.end(ok?String(url.searchParams.get('hub.challenge')||'').slice(0,200):'forbidden')}
     if(/^\/pay\/pm_[0-9a-f]+$/.test(url.pathname)&&req.method==='GET')return payPage(res,url.pathname.slice(5));
     if(/^\/pay\/sub\/sc_[0-9a-f]+$/.test(url.pathname)&&req.method==='GET')return Sub.page(res,url.pathname.slice(9),{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',...SEC,'Content-Security-Policy':"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self' https://www.payfast.co.za https://sandbox.payfast.co.za; connect-src 'self'; frame-ancestors 'none'"},esc);
     if(!url.pathname.startsWith('/api/')&&url.pathname!=='/healthz'){if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});return serveStatic(req,res,url.pathname)}
