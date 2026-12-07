@@ -18,13 +18,13 @@ function checkState(state){
 const sha256=(file)=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 /* PostgreSQL tools read the connection from environment variables, so the password never appears in the process list. */
-function pgEnv(url,dbname){const u=new URL(url);return {...process.env,PGHOST:u.hostname,PGPORT:u.port||'5432',PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGDATABASE:dbname||u.pathname.slice(1),...(u.searchParams.get('sslmode')?{PGSSLMODE:u.searchParams.get('sslmode')}:{})}}
+function pgEnv(url,dbname){const u=new URL(url);return {...process.env,PGHOST:u.hostname,PGPORT:u.port||'5432',PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGDATABASE:dbname||u.pathname.slice(1),...(u.searchParams.get('sslmode')?{PGSSLMODE:(m=>m==='no-verify'?'require':m)(u.searchParams.get('sslmode'))}:{})}}
 const withDb=(url,name)=>{const u=new URL(url);u.pathname='/'+name;return u.toString()};
 function pgTool(tool,args,env){const r=cp.spawnSync(tool,args,{env,encoding:'utf8'});if(r.error)throw new Error(`${tool} is not installed on this server (install the PostgreSQL client tools): ${r.error.message}`);if(r.status!==0)throw new Error(`${tool} failed: ${(r.stderr||'').trim().slice(0,300)}`);return r}
 function fileBackup(db,dir,{keep=14,label='backup'}={}){
   fs.mkdirSync(dir,{recursive:true});
   const stamp=new Date().toISOString().replace(/[:.]/g,'-'),pg=db.dialect==='postgres',file=path.join(dir,`bb-${label}-${stamp}.${pg?'pgdump':'db'}`);
-  if(pg)pgTool('pg_dump',['--format=custom','--no-owner','--file',file,...(db.schema?['--schema',db.schema]:[])],pgEnv(db.url));   // consistent snapshot, safe while the app is running
+  if(pg)pgTool('pg_dump',['--format=custom','--no-owner','--file',file,...(db.schema||/supabase\.(co|com)/i.test(db.url)?['--schema',db.schema||'public']:[])],pgEnv(process.env.BB_BACKUP_DATABASE_URL||db.url));   // on Supabase only our own schema is dumped; BB_BACKUP_DATABASE_URL can point at the direct connection   // consistent snapshot, safe while the app is running
   else db.exec(`VACUUM INTO '${file.replace(/'/g,"''")}'`);            // consistent snapshot, safe while the app is running
   const sum=sha256(file);fs.writeFileSync(file+'.sha256',sum+'  '+path.basename(file)+'\n');
   const old=fs.readdirSync(dir).filter(f=>/^bb-.*\.(db|pgdump)$/.test(f)).sort();

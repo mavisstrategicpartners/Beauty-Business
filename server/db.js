@@ -15,7 +15,13 @@ const CORE=`
   CREATE TABLE IF NOT EXISTS backups(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,ts INTEGER NOT NULL,label TEXT,bytes INTEGER NOT NULL,sha TEXT NOT NULL,data BLOB NOT NULL);
   CREATE TABLE IF NOT EXISTS tenant_cfg(tenant_id TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tenant_id,key));
   CREATE TABLE IF NOT EXISTS client_otps(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,phone TEXT NOT NULL,hash TEXT NOT NULL,exp INTEGER NOT NULL,tries INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL);
-  CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,kind TEXT NOT NULL,target TEXT,amount REAL NOT NULL,descr TEXT,status TEXT NOT NULL,pf_id TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL)
+  CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,kind TEXT NOT NULL,target TEXT,amount REAL NOT NULL,descr TEXT,status TEXT NOT NULL,pf_id TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS subscriptions(tenant_id TEXT PRIMARY KEY REFERENCES tenants(id),status TEXT NOT NULL,plan TEXT NOT NULL,trial_ends INTEGER,grace_ends INTEGER,paid_until INTEGER,pf_token TEXT,last_paid INTEGER,updated INTEGER NOT NULL);
+  CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_token ON subscriptions(pf_token) WHERE pf_token IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS sub_checkouts(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL REFERENCES tenants(id),plan TEXT NOT NULL,amount REAL NOT NULL,status TEXT NOT NULL,email TEXT,created INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS sub_events(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,ts INTEGER NOT NULL,kind TEXT NOT NULL,amount REAL,pf_id TEXT,detail TEXT);
+  CREATE UNIQUE INDEX IF NOT EXISTS sub_events_pf ON sub_events(pf_id) WHERE pf_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS sub_events_t ON sub_events(tenant_id,ts);
   `;
 const SQLITE_OPEN=/\.db$|:memory:|\.sqlite3?$/;
 const isPg=(t)=>/^postgres(ql)?:\/\//i.test(String(t||''));
@@ -27,6 +33,15 @@ function open(target,opts={}){
     const db=require('./pgsync').connect(target,{schema:opts.schema,ssl:opts.ssl});
     const run=(sqls)=>{for(const x of sqls)db.exec(forPg(x))};
     db.tx(()=>{run(statements());for(const x of Schema.PG_ONLY)db.exec(x)});
+    /* Supabase publishes tables of its public schema through a web API that anyone holding the (public) anon key can call.
+       Switching row-level security on for every table, with no policies, makes that API see nothing. The server connects as
+       the database owner, which is not affected. Automatic for Supabase addresses; BB_PG_RLS=1 forces it, =0 disables it. */
+    const rls=process.env.BB_PG_RLS==='1'||(process.env.BB_PG_RLS!=='0'&&/supabase\.(co|com)/i.test(target));
+    if(rls)db.exec(`DO $$ DECLARE r record; BEGIN
+      FOR r IN SELECT tablename FROM pg_tables WHERE schemaname=current_schema() LOOP EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',r.tablename); END LOOP;
+      IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM anon',current_schema()); END IF;
+      IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM authenticated',current_schema()); END IF;
+    END $$`);
     return db;
   }
   const file=target;

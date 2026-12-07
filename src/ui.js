@@ -118,7 +118,7 @@ function renderMain(){
   const v=VIEWMAP[ui.view];
   keepFocus(root,()=>{
     const y=window.scrollY;
-    let h='';try{h=v()}catch(e){console.error(e);h=`<div class="card"><div class="card-b"><b>Something went wrong rendering this view.</b><pre class="mono">${esc(e.stack||e)}</pre></div></div>`}
+    let h='';try{h=(typeof subBanner==='function'?subBanner():'')+v()}catch(e){console.error(e);h=`<div class="card"><div class="card-b"><b>Something went wrong rendering this view.</b><pre class="mono">${esc(e.stack||e)}</pre></div></div>`}
     root.innerHTML=h;
     if(ui._keepScroll){window.scrollTo(0,y)}
   });

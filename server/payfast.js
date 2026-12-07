@@ -8,7 +8,7 @@
 const crypto=require('node:crypto'),dns=require('node:dns').promises;
 const {rid}=require('./db');
 const HOSTS=['www.payfast.co.za','sandbox.payfast.co.za','w1w.payfast.co.za','w2w.payfast.co.za'];
-const ORDER=['merchant_id','merchant_key','return_url','cancel_url','notify_url','notify_method','name_first','name_last','email_address','cell_number','m_payment_id','amount','item_name','item_description','custom_int1','custom_int2','custom_int3','custom_int4','custom_int5','custom_str1','custom_str2','custom_str3','custom_str4','custom_str5','email_confirmation','confirmation_address','payment_method'];
+const ORDER=['merchant_id','merchant_key','return_url','cancel_url','notify_url','notify_method','name_first','name_last','email_address','cell_number','m_payment_id','amount','item_name','item_description','custom_int1','custom_int2','custom_int3','custom_int4','custom_int5','custom_str1','custom_str2','custom_str3','custom_str4','custom_str5','email_confirmation','confirmation_address','payment_method','subscription_type','billing_date','recurring_amount','frequency','cycles'];
 // PHP urlencode compatible
 const enc=v=>encodeURIComponent(String(v).trim()).replace(/%20/g,'+').replace(/[!'()*~]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 const md5=s=>crypto.createHash('md5').update(s).digest('hex');
@@ -87,4 +87,4 @@ function setStatus(db,id,status,pfId){
   const r=db.prepare("UPDATE payments SET status=?,pf_id=COALESCE(?,pf_id),updated=? WHERE id=? AND status='pending'").run(status,pfId||null,Date.now(),id);
   return r.changes>0;
 }
-module.exports={config,resolve,saveConfig,clearConfig,publicConfig,seal,unseal,checkout,verifyItn,create,setStatus,sign,enc};
+module.exports={sourceOk,serverConfirm,config,resolve,saveConfig,clearConfig,publicConfig,seal,unseal,checkout,verifyItn,create,setStatus,sign,enc};

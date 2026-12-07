@@ -3,7 +3,7 @@
    Run:  node server/server.js     (see README for environment variables) */
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {open,rid,isPg}=require('./db');
-const Booking=require('./booking'),Portal=require('./clientportal'),PF=require('./payfast');
+const Plans=require('./plans'),Booking=require('./booking'),Portal=require('./clientportal'),PF=require('./payfast');
 const Auth=require('./auth'),Audit=require('./audit'),Store=require('./store'),P=require('./policy'),INV=require('./invariants'),INT=require('./integrations'),Backup=require('./backup'),Mon=require('./monitor'),Twoway=require('./twoway');
 
 if(!process.env.TZ)process.env.TZ='Africa/Johannesburg';   // salon calendars are SAST; bookings and 'today' must follow it
@@ -48,7 +48,8 @@ function createApp(opts={}){
   const mig=Store.migrateLegacy(db,{beforeFirst:()=>{if(cfg.dbIsFile){try{const f=cfg.dbFile+'.before-relational-'+Date.now()+'.bak';db.exec(`VACUUM INTO '${f.replace(/'/g,"''")}'`);console.log('Safety copy before converting the database to relational tables: '+f)}catch(e){throw new Error('Could not make the safety copy, so the database was not converted: '+e.message)}}}});
   if(mig.migrated)console.log(`Converted ${mig.migrated} records to relational tables and verified them.`);
   const dbBytes=()=>{try{return cfg.dbIsFile?(fs.existsSync(cfg.dbFile)?fs.statSync(cfg.dbFile).size:0):cfg.dbKind==='postgres'?db.prepare('SELECT pg_database_size(current_database()) b').get().b:0}catch{return 0}};
-  const pfFor=(tid)=>PF.resolve(db,cfg.secret,cfg,tid);
+  let Sub=null;   // set below, once the helpers it needs exist
+  const pfFor=(tid)=>{const pf=PF.resolve(db,cfg.secret,cfg,tid);return Sub&&!Sub.allows(tid,'card')?{...pf,mode:'off',blocked:'plan'}:pf};
   const seedFile=path.join(__dirname,'seed-state.json');
   const started=Date.now();
   for(const r of db.prepare("SELECT id,name FROM tenants WHERE slug IS NULL AND id!='platform'").all())db.prepare('UPDATE tenants SET slug=? WHERE id=?').run(r.id==='t1'?Booking.uniqueSlug(db,'ubuhle'):Booking.uniqueSlug(db,r.name),r.id);
@@ -127,6 +128,7 @@ function createApp(opts={}){
         counts.push(`${k} edited`);touched.add(k);
       }
     }
+    if(touched.has('branchesCfg'))Sub.checkBranches(t,((next.branchesCfg||{}).list||[]).length);
     // role/branch rules on the individual records that changed
     const lock=P.BRANCH_LOCKED.includes(role)&&user.branch;
     for(const k of ['appts','invoices'])if(lock)for(const id of changed[k]||[]){const it=next[k].find(x=>x.id===id);if(it&&it.branch!==user.branch)throw fail(403,'You can only change records for your own branch.',{key:k,id})}
@@ -152,6 +154,7 @@ function createApp(opts={}){
     if(!canManageUsers(user))throw fail(403,'Only the owner can add users.');
     const tenant=targetTenant(user,{tenant:b.tenant||q.tenant});
     if(!P.ROLES.includes(b.role)||(b.role==='admin'&&tenant!=='platform'))throw fail(400,'Pick a valid role.');
+    if(tenant!=='platform')Sub.checkUsers(tenant);
     if(user.role==='owner'&&b.role==='admin')throw fail(403,'Not allowed.');
     if(!/^\S+@\S+\.\S+$/.test(b.email||''))throw fail(400,'Enter a valid email address.');
     if(tenant!=='platform'){const st=Store.loadAll(db,tenant),bl=(st.branchesCfg&&st.branchesCfg.list||[]).map(x=>x.id);
@@ -168,6 +171,7 @@ function createApp(opts={}){
   /* ---------- router ---------- */
   const routes=[];const R=(m,p,f,o={})=>routes.push({m,re:new RegExp('^'+p.replace(/:(\w+)/g,'(?<$1>[^/]+)')+'$'),f,o});
   const need=(roles)=>(u)=>{if(!roles.includes(u.role))throw fail(403,'Your role does not allow this.')};
+  Sub=require('./subscription')({db,cfg,fail,Audit,INT,Mon,Auth});Sub.register(R,need);
 
 
   /* ---------- PayFast ---------- */
@@ -235,7 +239,7 @@ function createApp(opts={}){
     if(db.prepare('SELECT 1 FROM tenants WHERE slug=? AND id!=?').get(slug,c.user.tenant_id))throw fail(409,'That address is already taken. Try another.');
     db.prepare('UPDATE tenants SET slug=? WHERE id=?').run(slug,c.user.tenant_id);Audit.append(db,c.user.tenant_id,{...who(c.user),action:'Booking page address changed',detail:slug});return {slug}});
   R('GET','/api/tenant',async(c)=>{const r=db.prepare('SELECT slug FROM tenants WHERE id=?').get(c.user.tenant_id);return {slug:r&&r.slug||''}});
-  R('GET','/api/me',async(c)=>({user:pubUser(c.user)}));
+  R('GET','/api/me',async(c)=>({user:pubUser(c.user),subscription:c.user.role==='admin'?undefined:Sub.summary(c.user.tenant_id)}));
 
   R('GET','/api/state',async(c)=>{if(c.user.role==='admin')throw fail(403,'Platform administrators don\'t have access to a business\'s records.');return readState(c.user)});
   R('GET','/api/state/revs',async(c)=>({revs:Store.revs(db,c.user.tenant_id)}));
@@ -321,7 +325,7 @@ function createApp(opts={}){
   /* platform administration */
   R('GET','/api/admin/overview',async(c)=>{need(['admin'])(c.user);
     const PRICE={Starter:590,Growth:1490,Pro:2490,Internal:0};
-    const ts=db.prepare("SELECT * FROM tenants WHERE id!='platform' ORDER BY created").all().map(t=>({id:t.id,name:t.name,plan:t.plan,status:t.status,flags:JSON.parse(t.flags),created:t.created,mrr:t.status==='active'?(PRICE[t.plan]||0):0,
+    const ts=db.prepare("SELECT * FROM tenants WHERE id!='platform' ORDER BY created").all().map(t=>({id:t.id,name:t.name,plan:t.plan,status:t.status,flags:JSON.parse(t.flags),created:t.created,sub:(Sub.row(t.id)||{}).status||'legacy',mrr:(t.status==='active'&&['active','legacy'].includes((Sub.row(t.id)||{}).status||'legacy'))?(Plans.of(t.plan).price||0):0,
       users:db.prepare('SELECT COUNT(*) c FROM users WHERE tenant_id=? AND active=1').get(t.id).c,lastLogin:db.prepare('SELECT MAX(last_login) m FROM users WHERE tenant_id=?').get(t.id).m,
       auditOk:Audit.verify(db,t.id).ok,bytes:db.prepare('SELECT COALESCE(SUM(LENGTH(json)),0) b FROM state WHERE tenant_id=?').get(t.id).b,
       lastBackup:db.prepare('SELECT MAX(ts) m FROM backups WHERE tenant_id=?').get(t.id).m}));
@@ -331,14 +335,16 @@ function createApp(opts={}){
   R('POST','/api/admin/tenants',async(c)=>{need(['admin'])(c.user);const b=c.body;
     if(!b.name||!/^\S+@\S+\.\S+$/.test(b.ownerEmail||''))throw fail(400,'Business name and a valid owner email are required.');
     if(db.prepare('SELECT 1 FROM users WHERE email=?').get(b.ownerEmail.toLowerCase()))throw fail(409,'That email already has an account.');
-    const id='t_'+crypto.randomBytes(4).toString('hex');db.prepare('INSERT INTO tenants(id,name,plan,status,created,slug) VALUES(?,?,?,?,?,?)').run(id,b.name,b.plan||'Starter','active',Date.now(),Booking.uniqueSlug(db,b.name));
+    const id='t_'+crypto.randomBytes(4).toString('hex');db.prepare('INSERT INTO tenants(id,name,plan,status,created,slug) VALUES(?,?,?,?,?,?)').run(id,b.name,'Trial','trial',Date.now(),Booking.uniqueSlug(db,b.name));
     const tpl=fs.existsSync(seedFile)?JSON.parse(fs.readFileSync(seedFile,'utf8')).state:null;if(tpl){delete tpl.tenants;delete tpl.audit;Store.seedTenant(db,id,Store.blankFrom(tpl,b.name))}
     const pw=crypto.randomBytes(9).toString('base64url')+'Aa1';await Auth.createUser(db,{tenant:id,email:b.ownerEmail,name:b.ownerName||'Owner',role:'owner',password:pw,mustChange:true});
     Audit.append(db,id,{...who(c.user),action:'Business created',detail:b.name});Audit.append(db,'platform',{...who(c.user),action:'Business created',detail:`${b.name} (${id})`});
+    if(b.mode==='comped'&&Plans.PAID.includes(b.plan))Sub.comp(id,b.plan);else Sub.startTrial(id);
     return {id,ownerTemporaryPassword:pw}});
   R('PATCH','/api/admin/tenants/:id',async(c)=>{need(['admin'])(c.user);const t=db.prepare('SELECT * FROM tenants WHERE id=?').get(c.params.id);if(!t||t.id==='platform')throw fail(404,'Not found');
-    const b=c.body;if(b.status){if(!['active','suspended','trial','past_due'].includes(b.status))throw fail(400,'Bad status');db.prepare('UPDATE tenants SET status=? WHERE id=?').run(b.status,t.id);if(b.status==='suspended')for(const u of db.prepare('SELECT id FROM users WHERE tenant_id=?').all(t.id))Auth.revokeAll(db,u.id)}
-    if(b.plan)db.prepare('UPDATE tenants SET plan=? WHERE id=?').run(b.plan,t.id);
+    const b=c.body;if(b.status){if(!['active','suspended','trial','past_due'].includes(b.status))throw fail(400,'Bad status');if(b.status==='suspended'||!Sub.row(t.id))db.prepare('UPDATE tenants SET status=? WHERE id=?').run(b.status,t.id);else if(['active','past_due','trial'].includes(b.status)&&t.status==='suspended')Sub.reactivate(t.id,+b.graceDays||7);else db.prepare('UPDATE tenants SET status=? WHERE id=?').run(b.status,t.id);if(b.status==='suspended'){const sr=Sub.row(t.id);if(sr)db.prepare("UPDATE subscriptions SET status='suspended',updated=? WHERE tenant_id=?").run(Date.now(),t.id)}if(b.status==='suspended')for(const u of db.prepare('SELECT id FROM users WHERE tenant_id=?').all(t.id))Auth.revokeAll(db,u.id)}
+    if(b.comp&&Plans.PAID.includes(b.plan||t.plan))Sub.comp(t.id,b.plan||t.plan);
+    else if(b.plan){if(!Plans.PLANS[b.plan]||b.plan==='Internal')throw fail(400,'Unknown plan');const sr=Sub.row(t.id);if(sr&&sr.status==='active')throw fail(409,'This business pays by card. Its plan changes when the owner chooses a new plan under Settings → Subscription, or make it complimentary first.');db.prepare('UPDATE tenants SET plan=? WHERE id=?').run(b.plan,t.id)}
     if(b.flags)db.prepare('UPDATE tenants SET flags=? WHERE id=?').run(JSON.stringify(b.flags),t.id);
     Audit.append(db,'platform',{...who(c.user),action:'Business changed',detail:`${t.name}: ${Object.keys(b).join(', ')}`});Audit.append(db,t.id,{...who(c.user),action:'Subscription/status changed by platform',detail:JSON.stringify(b)});return {ok:true}});
   R('GET','/api/admin/verify-all',async(c)=>{need(['admin'])(c.user);return {results:db.prepare('SELECT id,name FROM tenants').all().map(t=>({id:t.id,name:t.name,...Audit.verify(db,t.id)}))}});
@@ -361,6 +367,7 @@ function createApp(opts={}){
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://x');
     if(/^\/pay\/pm_[0-9a-f]+$/.test(url.pathname)&&req.method==='GET')return payPage(res,url.pathname.slice(5));
+    if(/^\/pay\/sub\/sc_[0-9a-f]+$/.test(url.pathname)&&req.method==='GET')return Sub.page(res,url.pathname.slice(9),{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',...SEC,'Content-Security-Policy':"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self' https://www.payfast.co.za https://sandbox.payfast.co.za; connect-src 'self'; frame-ancestors 'none'"},esc);
     if(!url.pathname.startsWith('/api/')&&url.pathname!=='/healthz'){if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});return serveStatic(req,res,url.pathname)}
     try{
       const route=routes.map(r=>r.m===req.method?{r,m:r.re.exec(url.pathname)}:null).find(x=>x&&x.m);
@@ -389,6 +396,7 @@ function createApp(opts={}){
     // Automatic client messages: reminders, thank-you, review, birthday, rebook, no-show. Safe to run repeatedly (duplicates are blocked by key).
     automations(now){const out=[];
       for(const t of db.prepare("SELECT id FROM tenants WHERE id!='platform' AND status IN ('active','trial','past_due')").all()){
+        if(!Sub.allows(t.id,'autos'))continue;   // automations are part of the Growth and Pro plans (and the trial)
         const st=Store.loadAll(db,t.id);st.seq=st.seq||{};if(!(st.autos||[]).some(a=>a.on))continue;
         const E=Booking.engine(st,now);
         const before=Store.seqAll(db,t.id);st.seq={...before};
@@ -401,13 +409,14 @@ function createApp(opts={}){
         Audit.append(db,t.id,{userId:null,who:'Automations',role:'system',action:'Automated messages queued',detail:`${r.msgs.length} queued, ${r.dup} duplicates blocked, ${r.consent} blocked by consent`});
         out.push({tenant:t.id,queued:r.msgs.length,dup:r.dup,consent:r.consent});
       }return out},
+    billing(now){return Sub.billing(now)},
     monitor(){return Mon.tick(db,cfg,jobs.alert)},
     integrity(){const n=Mon.integrity(db);Mon.prune(db);return n},
   };
   function startJobs(){
     const every=(ms,f)=>setInterval(()=>{Promise.resolve().then(f).catch(e=>Mon.log(db,'error','job_failed',e.message))},ms).unref();
-    every(30e3,()=>INT.pump(db,null));every(3600e3,()=>{jobs.snapshots();jobs.fileBackup()});every(5*60e3,jobs.monitor);every(15*60e3,()=>jobs.automations());every(24*3600e3,jobs.integrity);
-    setTimeout(()=>{jobs.snapshots();jobs.fileBackup();jobs.integrity();jobs.monitor()},15e3).unref();
+    every(30e3,()=>INT.pump(db,null));every(3600e3,()=>{jobs.snapshots();jobs.fileBackup()});every(5*60e3,jobs.monitor);every(15*60e3,()=>jobs.automations());every(24*3600e3,jobs.integrity);every(3600e3,()=>jobs.billing());
+    setTimeout(()=>{jobs.billing();jobs.snapshots();jobs.fileBackup();jobs.integrity();jobs.monitor()},15e3).unref();
     process.on('unhandledRejection',e=>Mon.log(db,'error','unhandled_rejection',e&&e.message||e));
   }
   server.headersTimeout=15e3;server.requestTimeout=30e3;server.keepAliveTimeout=5e3;   // slow-connection (slowloris) protection

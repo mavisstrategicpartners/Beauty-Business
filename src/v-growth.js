@@ -82,8 +82,8 @@ function viewReports(){
 /* ============ Settings & integrations ============ */
 function viewSetup(){
   const t=tabOf('su',ui.role==='admin'?'int':'biz'),admin=ui.role==='admin';
-  const items=[['biz','Business'],['pol','Policies'],['perm','Users & permissions'],['onl','Online booking'],['int','Integrations'],['aud','Audit log'],['bak','Backups & data']];
-  return pageH('Settings & Integrations','Business profile, policies, permissions, connections and data safety')+tabs('su',items,t)+({biz:suBiz,onl:suOnline,pol:suPol,perm:()=>suPerm()+(API.on?'<div style="height:14px"></div>'+apiUsersCard():''),int:suInt,aud:()=>API.on?apiAuditCard():suAud(),bak:()=>API.on?apiBackupsCard():suBak()}[t])();
+  const items=[['biz','Business'],['pol','Policies'],['perm','Users & permissions'],['onl','Online booking'],['int','Integrations'],['aud','Audit log'],['bak','Backups & data'],...(API.on&&ui.role==='owner'?[['sub','Subscription']]:[])];
+  return pageH('Settings & Integrations','Business profile, policies, permissions, connections and data safety')+tabs('su',items,t)+({biz:suBiz,onl:suOnline,pol:suPol,perm:()=>suPerm()+(API.on?'<div style="height:14px"></div>'+apiUsersCard():''),int:suInt,aud:()=>API.on?apiAuditCard():suAud(),bak:()=>API.on?apiBackupsCard():suBak(),sub:()=>apiSubscriptionCard()}[t]||suBiz)();
 }
 function suBiz(){
   const s=S.settings,steps=[['Business profile',true],['Branches and hours',true],['Service menu',S.services.length>5],['Staff and roster',S.staff.length>3],['Deposit and cancellation policy',true],['WhatsApp connected',S.integrations.find(i=>i.id==='wa').status==='connected'],['Card payments connected',S.integrations.find(i=>i.id==='pay').status==='connected'],['Opening stock counted',true]],done=steps.filter(x=>x[1]).length;
