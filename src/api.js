@@ -117,7 +117,7 @@ async function apiLogout(){await apiFetch('POST','/api/auth/logout',{});tokStore
 window.addEventListener('beforeunload',e=>{if(API.on&&API.token&&(API.inflight||Object.keys(stateDiff()).length)){e.preventDefault();e.returnValue=''}});
 
 /* ---- password screens ---- */
-ACT.pw_open=()=>openModal({size:'sm',titleText:'Change password',data:{old:'',pw:'',pw2:''},title:()=>`<h2>Change password</h2>${API.user&&API.user.mustChange?'<small class="muted">Please set your own password before you continue.</small>':''}`,
+ACT.pw_open=()=>openModal({size:'sm',still:true,titleText:'Change password',data:{old:'',pw:'',pw2:''},title:()=>`<h2>Change password</h2>${API.user&&API.user.mustChange?'<small class="muted">Please set your own password before you continue.</small>':''}`,
   body:()=>{const d=ui.modal.data;return `<div class="stack">${field('Current password',`<input class="input" type="password" id="pw-o" data-m="old" value="${esc(d.old)}" autocomplete="current-password">`)}${field('New password (10+ characters, upper, lower, number)',`<input class="input" type="password" id="pw-n" data-m="pw" value="${esc(d.pw)}" autocomplete="new-password">`)}${field('Repeat new password',`<input class="input" type="password" id="pw-n2" data-m="pw2" value="${esc(d.pw2)}" autocomplete="new-password">`)}${ui.modal.err?callout(esc(ui.modal.err),'bad','alert'):''}</div>`},
   foot:()=>`<button class="btn" data-a="close">Later</button><button class="btn pri" data-a="pw_ok">Change password</button>`});
 ACT.pw_ok=async()=>{const d=ui.modal.data;if(d.pw!==d.pw2){ui.modal.err='The two new passwords don\'t match.';return renderModal()}
@@ -135,9 +135,11 @@ async function apiDeliver(m,client){
 }
 {const _pay=ACT.tk_pay;ACT.tk_pay=async function(el){
   if(API.on&&el.dataset.m==='card'){const d=getDraft(ui.sel.ticket),tt=ticketTotals(d);let a=+ui.f.tkamt||tt.due;
-    if(a>0){const cl=clientOf(d.clientId),L=await apiFetch('POST','/api/payments/link',{amount:Math.min(a,tt.due),item:'Salon bill',kind:'invoice',target:d.key,name:cl&&cl.name,phone:cl&&cl.phone,email:cl&&cl.email});
+    if(a>0&&API.payLink!==false){const cl=clientOf(d.clientId),L=await apiFetch('POST','/api/payments/link',{amount:Math.min(a,tt.due),item:'Salon bill',kind:'invoice',target:d.key,name:cl&&cl.name,phone:cl&&cl.phone,email:cl&&cl.email});
       if(L.ok){const self=this;return payWait(L.data,()=>_pay.call(self,el),Math.min(a,tt.due))}
-      toast(L.data&&L.data.error||'Could not create a payment link','bad');return}}
+      if(!/not set up/i.test(L.data&&L.data.error||''))toast(L.data&&L.data.error||'Could not create a payment link','bad'); else API.payLink=false}
+    if(a>0){const ref=d.key+'|'+d.pays.length+'|'+a;const r=await apiFetch('POST','/api/payments/charge',{ref,amount:Math.min(a,tt.due)});
+    if(r.ok&&!r.data.ok){toast('Card declined (simulated provider). Try again or take another payment method.','bad');return}}}
   return _pay.call(this,el)}}
 ACT.bank_import=()=>openModal({titleText:'Import bank statement',data:{csv:'date,description,amount\n'},title:()=>`<h2>Import bank statement</h2><small class="muted">Paste or type the CSV from your bank (any common layout: one amount column or separate debit/credit). Lines already imported are skipped.</small>`,
   body:()=>`<div class="stack"><textarea class="input" id="bi-c" rows="8" data-m="csv" style="font-family:var(--mono,monospace)">${esc(ui.modal.data.csv)}</textarea>${ui.modal.err?callout(esc(ui.modal.err),'bad','alert'):''}</div>`,

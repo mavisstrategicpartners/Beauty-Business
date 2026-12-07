@@ -17,9 +17,9 @@ if(/\.pgdump$/.test(src)){   // PostgreSQL backup
   if(rep.note)console.log('  note: '+rep.note);
   if(!rep.ok){console.error('\nRefusing to restore. Problems found:\n - '+rep.problems.join('\n - '));process.exit(1)}
   const keep=path.join(path.dirname(file),'before-restore-'+new Date().toISOString().replace(/[:.]/g,'-')+'.pgdump');
-  B.pgTool('pg_dump',['--format=custom','--no-owner','--file',keep],B.pgEnv(url));console.log('Current database kept as '+keep);
+  B.pgTool('pg_dump',['--format=custom','--no-owner','--file',keep,...B.dumpSchemaArgs(live)],B.pgEnv(url));console.log('Current database kept as '+keep);
   live.close();
-  B.pgTool('pg_restore',['--clean','--if-exists','--no-owner','--dbname',new URL(url).pathname.slice(1),file],B.pgEnv(url));
+  const ra=B.restoreArgs(file,B.pgEnv(url));try{B.pgTool('pg_restore',['--clean','--if-exists',...ra.args,'--dbname',new URL(url).pathname.slice(1),file],B.pgEnv(url))}finally{ra.cleanup()}
   console.log('\nRestored. Start the server again and check the audit log (Settings).');process.exit(0)
 }
 const rep=B.verifyFile(path.resolve(src));

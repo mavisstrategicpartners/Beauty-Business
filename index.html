@@ -1357,7 +1357,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{
   const el=e.target;
   if(el.dataset.f!==undefined){ui.f[el.dataset.f]=el.type==='checkbox'?el.checked:el.value;if(el.dataset.f==='gs'){globalSearch();return}if(!el.dataset.norender){ui._keepScroll=true;renderMain()}}
-  if(el.dataset.m!==undefined&&ui.modal){const d=ui.modal.data;d[el.dataset.m]=el.type==='checkbox'?el.checked:el.value;if(ui.modal.onchange)ui.modal.onchange(el.dataset.m,d,el);renderModal()}
+  if(el.dataset.m!==undefined&&ui.modal){const d=ui.modal.data;d[el.dataset.m]=el.type==='checkbox'?el.checked:el.value;if(ui.modal.onchange)ui.modal.onchange(el.dataset.m,d,el);if(!ui.modal.still)renderModal()}
 });
 document.addEventListener('change',e=>{
   const el=e.target;
@@ -3058,7 +3058,7 @@ async function apiLogout(){await apiFetch('POST','/api/auth/logout',{});tokStore
 window.addEventListener('beforeunload',e=>{if(API.on&&API.token&&(API.inflight||Object.keys(stateDiff()).length)){e.preventDefault();e.returnValue=''}});
 
 /* ---- password screens ---- */
-ACT.pw_open=()=>openModal({size:'sm',titleText:'Change password',data:{old:'',pw:'',pw2:''},title:()=>`<h2>Change password</h2>${API.user&&API.user.mustChange?'<small class="muted">Please set your own password before you continue.</small>':''}`,
+ACT.pw_open=()=>openModal({size:'sm',still:true,titleText:'Change password',data:{old:'',pw:'',pw2:''},title:()=>`<h2>Change password</h2>${API.user&&API.user.mustChange?'<small class="muted">Please set your own password before you continue.</small>':''}`,
   body:()=>{const d=ui.modal.data;return `<div class="stack">${field('Current password',`<input class="input" type="password" id="pw-o" data-m="old" value="${esc(d.old)}" autocomplete="current-password">`)}${field('New password (10+ characters, upper, lower, number)',`<input class="input" type="password" id="pw-n" data-m="pw" value="${esc(d.pw)}" autocomplete="new-password">`)}${field('Repeat new password',`<input class="input" type="password" id="pw-n2" data-m="pw2" value="${esc(d.pw2)}" autocomplete="new-password">`)}${ui.modal.err?callout(esc(ui.modal.err),'bad','alert'):''}</div>`},
   foot:()=>`<button class="btn" data-a="close">Later</button><button class="btn pri" data-a="pw_ok">Change password</button>`});
 ACT.pw_ok=async()=>{const d=ui.modal.data;if(d.pw!==d.pw2){ui.modal.err='The two new passwords don\'t match.';return renderModal()}
@@ -3177,7 +3177,7 @@ function adBiz(){
 ACT.ad_comp=async el=>{const r=await apiFetch('PATCH','/api/admin/tenants/'+el.dataset.id,{comp:true,plan:el.dataset.p});toast(r.ok?'Now complimentary: never billed or suspended automatically':r.data.error,r.ok?undefined:'bad');admBust('overview');renderMain()};
 ACT.ad_plan=async el=>{const r=await apiFetch('PATCH','/api/admin/tenants/'+el.dataset.id,{plan:el.value});toast(r.ok?'Plan updated':r.data.error,r.ok?undefined:'bad');admBust('overview');renderMain()};
 ACT.ad_status=async el=>{const r=await apiFetch('PATCH','/api/admin/tenants/'+el.dataset.id,{status:el.dataset.s});toast(r.ok?(el.dataset.s==='suspended'?'Business suspended. Everyone has been signed out.':'Business reactivated'):r.data.error,r.ok?undefined:'bad');admBust('overview');renderMain()};
-ACT.ad_new=()=>openModal({size:'sm',titleText:'New business',data:{name:'',plan:'trial',ownerName:'',ownerEmail:''},title:()=>`<h2>New business</h2>`,
+ACT.ad_new=()=>openModal({size:'sm',still:true,titleText:'New business',data:{name:'',plan:'trial',ownerName:'',ownerEmail:''},title:()=>`<h2>New business</h2>`,
   body:()=>{const d=ui.modal.data;return `<div class="stack">${ui.modal.done?callout(`Created. Owner temporary password: <b class="mono">${esc(ui.modal.done)}</b>. They must change it at first sign-in.`,'good','check'):`${field('Business name',`<input class="input" id="nb-n" data-m="name" value="${esc(d.name)}">`)}${field('Start as',`<select class="select" id="nb-p" data-m="plan">${opts([['trial','Free 14-day trial (they pay later)'],['Starter','Complimentary Starter (never billed)'],['Growth','Complimentary Growth (never billed)'],['Pro','Complimentary Pro (never billed)']],d.plan)}</select>`)}${field('Owner name',`<input class="input" id="nb-on" data-m="ownerName" value="${esc(d.ownerName)}">`)}${field('Owner email',`<input class="input" type="email" id="nb-oe" data-m="ownerEmail" value="${esc(d.ownerEmail)}">`)}${ui.modal.err?callout(esc(ui.modal.err),'bad','alert'):''}`}</div>`},
   foot:()=>ui.modal.done?`<button class="btn pri" data-a="close">Done</button>`:`<button class="btn" data-a="close">Cancel</button><button class="btn pri" data-a="ad_create">Create business</button>`});
 ACT.ad_create=async()=>{const d0=ui.modal.data,r=await apiFetch('POST','/api/admin/tenants',{...d0,mode:d0.plan==='trial'?'trial':'comped',plan:d0.plan==='trial'?undefined:d0.plan});if(!r.ok){ui.modal.err=r.data.error;return renderModal()}ui.modal.done=r.data.ownerTemporaryPassword;admBust('overview');renderModal()};

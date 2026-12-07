@@ -21,6 +21,16 @@ const sha256=(file)=>crypto.createHash('sha256').update(fs.readFileSync(file)).d
 function pgEnv(url,dbname){const u=new URL(url);return {...process.env,PGHOST:u.hostname,PGPORT:u.port||'5432',PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGDATABASE:dbname||u.pathname.slice(1),...(u.searchParams.get('sslmode')?{PGSSLMODE:(m=>m==='no-verify'?'require':m)(u.searchParams.get('sslmode'))}:{})}}
 const withDb=(url,name)=>{const u=new URL(url);u.pathname='/'+name;return u.toString()};
 function pgTool(tool,args,env){const r=cp.spawnSync(tool,args,{env,encoding:'utf8'});if(r.error)throw new Error(`${tool} is not installed on this server (install the PostgreSQL client tools): ${r.error.message}`);if(r.status!==0)throw new Error(`${tool} failed: ${(r.stderr||'').trim().slice(0,300)}`);return r}
+/* A restore must never recreate the "public" schema, or change privileges/ownership of a managed host such as Supabase
+   (those statements fail there, or worse). So the restore uses a table of contents without schema, comment-on-schema and
+   privilege entries. */
+function restoreArgs(file,env){
+  const toc=String(pgTool('pg_restore',['--list',file],env).stdout||'');
+  const keep=toc.split('\n').filter(l=>!/^\d+; \d+ \d+ (SCHEMA - public|COMMENT - SCHEMA public|ACL|DEFAULT ACL|EXTENSION|COMMENT - EXTENSION) /.test(l));
+  const list=path.join(require('node:os').tmpdir(),'bb-toc-'+crypto.randomBytes(5).toString('hex')+'.list');fs.writeFileSync(list,keep.join('\n'));
+  return {args:['--no-owner','--no-privileges','-L',list],cleanup:()=>{try{fs.unlinkSync(list)}catch{}}};
+}
+const dumpSchemaArgs=(db)=>db.schema||/supabase\.(co|com)/i.test(db.url)?['--schema',db.schema||'public']:[];
 function fileBackup(db,dir,{keep=14,label='backup'}={}){
   fs.mkdirSync(dir,{recursive:true});
   const stamp=new Date().toISOString().replace(/[:.]/g,'-'),pg=db.dialect==='postgres',file=path.join(dir,`bb-${label}-${stamp}.${pg?'pgdump':'db'}`);
@@ -48,7 +58,7 @@ function verifyPg(file,db,rep,bad){
   let scratch;
   try{admin.exec(`CREATE DATABASE "${name}"`)}catch(e){rep.note='Deep check skipped (this login may not create databases): '+e.message;admin.close();return rep}
   try{
-    pgTool('pg_restore',['--no-owner','--dbname',name,file],pgEnv(db.url,name));
+    const ra=restoreArgs(file,pgEnv(db.url));try{pgTool('pg_restore',[...ra.args,'--dbname',name,file],pgEnv(db.url,name))}finally{ra.cleanup()}
     scratch=connect(withDb(db.url,name),{schema:db.schema});checkTenants(scratch,rep,bad);rep.deep=true;
   }catch(e){bad('Check failed: '+e.message)}
   finally{try{scratch&&scratch.close()}catch{}try{admin.exec(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)}catch{}admin.close()}
@@ -67,4 +77,4 @@ function verifyFile(file,db){
   }catch(e){bad('Check failed: '+e.message)}finally{try{db.close()}catch{}}
   return rep;
 }
-module.exports={checkState,fileBackup,verifyFile,sha256,pgEnv,pgTool,withDb};
+module.exports={restoreArgs,dumpSchemaArgs,checkState,fileBackup,verifyFile,sha256,pgEnv,pgTool,withDb};

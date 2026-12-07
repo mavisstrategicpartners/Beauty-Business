@@ -140,7 +140,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{
   const el=e.target;
   if(el.dataset.f!==undefined){ui.f[el.dataset.f]=el.type==='checkbox'?el.checked:el.value;if(el.dataset.f==='gs'){globalSearch();return}if(!el.dataset.norender){ui._keepScroll=true;renderMain()}}
-  if(el.dataset.m!==undefined&&ui.modal){const d=ui.modal.data;d[el.dataset.m]=el.type==='checkbox'?el.checked:el.value;if(ui.modal.onchange)ui.modal.onchange(el.dataset.m,d,el);renderModal()}
+  if(el.dataset.m!==undefined&&ui.modal){const d=ui.modal.data;d[el.dataset.m]=el.type==='checkbox'?el.checked:el.value;if(ui.modal.onchange)ui.modal.onchange(el.dataset.m,d,el);if(!ui.modal.still)renderModal()}
 });
 document.addEventListener('change',e=>{
   const el=e.target;
