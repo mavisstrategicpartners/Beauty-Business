@@ -89,3 +89,11 @@ test('sign-in replies never reveal which emails have accounts, and anonymous req
     const tok=await x.login('naomi@ubuhle.example');assert.ok(tok,'normal sign-in still works');
   }finally{await x.app.close()}
 });
+
+test('legal pages are public, carry the company details from the environment, escape them, and flag an unreviewed draft',async()=>{
+  const {createApp}=require('../server/server.js');process.env.PLATFORM_COMPANY_NAME='Acme <script>x</script> (Pty) Ltd';
+  const app=createApp({port:0,dbFile:':memory:',demo:true,rate:100000});await app.bootstrap();const base='http://localhost:'+await app.listen();
+  try{for(const p of ['terms','privacy','refunds']){const r=await fetch(base+'/legal/'+p);assert.equal(r.status,200);const t=await r.text();assert.match(t,/<h1>/);assert.match(t,/Draft\./);assert.ok(!t.includes('<script>x'),'escaped');}
+    assert.match(await (await fetch(base+'/legal/privacy')).text(),/POPIA/);
+    process.env.PLATFORM_LEGAL_REVIEWED='1';assert.ok(!(await (await fetch(base+'/legal/terms')).text()).includes('Draft.'));
+  }finally{delete process.env.PLATFORM_COMPANY_NAME;delete process.env.PLATFORM_LEGAL_REVIEWED;await app.close()}});

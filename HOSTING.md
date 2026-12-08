@@ -43,6 +43,12 @@ WhatsApp and email settings are in `docs/SUBSCRIPTIONS.md` (last section). Email
 
 ## Security before real customers
 - Strong, unique `BB_ADMIN_PASSWORD`; change it on first login. Keep `BB_SECRET` safe.
+- **Two-factor for the platform administrator is on by default in production.** The first time you sign in as administrator the app shows a QR code: scan it with an authenticator app (Google/Microsoft Authenticator, Authy, 1Password), type the 6-digit code, then **save the 10 recovery codes** (shown once; each works once). Do this right after the first deploy, because whoever signs in first with the password sets up the second step. Wrong codes lock the account for 15 minutes after 5 tries; a code can't be used twice.
+- **Lost phone and no recovery codes:** in Render's Environment tab add `BB_2FA_RESET` = the administrator's email, redeploy, sign in (you will set up two-factor again), then **delete `BB_2FA_RESET`**. Only someone with access to your Render account can do this.
+- **Lost phone, but you still have your email:** on the code screen choose "Lost your phone and codes? Email me a reset link". The link (valid 30 minutes, works once) plus your password removes two-factor so you can set it up again. It needs email set up (EMAIL_API_KEY, EMAIL_FROM) and BB_PUBLIC_URL.
+- Salon owners and staff can turn two-factor on for themselves (top bar → Security). An owner can reset a staff member's two-factor from Settings → Users; the platform admin can reset any owner's.
+- `BB_ADMIN_2FA=0` switches the requirement off. Do not use it on a live platform.
+- A business that stops paying is *lapsed*: staff and its booking page are off, but the owner can still sign in to a payment screen. Owners can cancel from Settings → Subscription; access runs to the end of the paid month. (A suspension by you in Platform Administration blocks everyone, owner included.)
 - `BB_DEMO` and `BB_DEV` never set. Only https. `BB_TRUST_PROXY=1` behind Render.
 - Run `npm run scan` after every change. An **independent penetration test** is still needed; no automated scan replaces it.
 
@@ -59,3 +65,20 @@ WhatsApp and email settings are in `docs/SUBSCRIPTIONS.md` (last section). Email
 
 ## Honest status
 Tested here: the production layout (production dependencies only, PostgreSQL, admin first run, health, front page, login, verified backup). **Not tested here:** the Docker image build itself (no Docker available in my environment) and any real host. Expect to run the build once and fix small issues on first deploy.
+
+
+## Company details, invoices, legal pages and SMS
+
+Set these in Render's Environment tab (they are printed on invoices and the legal pages):
+
+| Variable | Meaning |
+|---|---|
+| PLATFORM_COMPANY_NAME, PLATFORM_COMPANY_REG, PLATFORM_COMPANY_ADDRESS, PLATFORM_COMPANY_EMAIL | Your company as it should appear |
+| PLATFORM_VAT_NUMBER | Set ONLY if you are VAT registered. Then every subscription payment gets a **tax invoice**: prices are treated as VAT-inclusive and the VAT part is shown. Without it, owners get a **receipt** with no VAT. |
+| PLATFORM_VAT_RATE | Default 15 |
+| PLATFORM_INFO_OFFICER | Name of your POPIA information officer (optional) |
+| PLATFORM_LEGAL_UPDATED | Date shown as "Last updated" on the legal pages (YYYY-MM-DD) |
+| PLATFORM_LEGAL_REVIEWED | Set to 1 **after a South African lawyer has approved the wording**. Until then each legal page shows a "Draft" notice. |
+| SMS_TOKEN_ID, SMS_TOKEN_SECRET, SMS_SENDER | Your BulkSMS API token (bulksms.com), and an optional sender name (max 11 characters). Without them SMS is "not connected" and messages fail visibly. |
+
+Pages: `/legal/terms`, `/legal/privacy`, `/legal/refunds`. They are linked from the sign-in screen, the website footer, the booking page and the client account page. Owners see their receipts/invoices under Settings → Subscription and can enter their business name, address and VAT number there. The platform admin can list all invoices at `/api/admin/invoices` (JSON) for the accountant.

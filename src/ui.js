@@ -108,7 +108,7 @@ function renderTop(){
   <select class="select hide-m" id="br-sw" data-a-change="branch" aria-label="Branch" style="width:auto" ${lb||ui.role==='admin'?'disabled':''}>${opts([['all','All branches'],...BRANCHES.map(b=>[b.id,b.name])],lb||ui.branch)}</select>
   <button class="icon-btn" data-a="alerts" aria-label="Alerts">${ico('bell')}${al.length&&ui.role!=='admin'?'<span class="dot"></span>':''}</button>
   <button class="icon-btn" data-a="theme" aria-label="Toggle theme">${ico(curTheme()==='dark'?'sun':'moon')}</button>
-  <button class="btn hide-m" data-a="logout" title="Signed in as ${esc(me().who)}">${av(me().who,'var(--accent)','sm')}Sign out</button><button class="icon-btn show-m" data-a="logout" aria-label="Sign out">${ico('lock')}</button>`;
+  ${API.on?`<button class="btn hide-m" data-a="sec_open">Security</button><button class="icon-btn show-m" data-a="sec_open" aria-label="Security">${ico('shield')}</button>`:''}<button class="btn hide-m" data-a="logout" title="Signed in as ${esc(me().who)}">${av(me().who,'var(--accent)','sm')}Sign out</button><button class="icon-btn show-m" data-a="logout" aria-label="Sign out">${ico('lock')}</button>`;
   keepFocus($('#top'),()=>{});
 }
 function curTheme(){const t=document.documentElement.getAttribute('data-theme');if(t)return t;return matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}

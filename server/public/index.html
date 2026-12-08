@@ -1326,7 +1326,7 @@ function renderTop(){
   <select class="select hide-m" id="br-sw" data-a-change="branch" aria-label="Branch" style="width:auto" ${lb||ui.role==='admin'?'disabled':''}>${opts([['all','All branches'],...BRANCHES.map(b=>[b.id,b.name])],lb||ui.branch)}</select>
   <button class="icon-btn" data-a="alerts" aria-label="Alerts">${ico('bell')}${al.length&&ui.role!=='admin'?'<span class="dot"></span>':''}</button>
   <button class="icon-btn" data-a="theme" aria-label="Toggle theme">${ico(curTheme()==='dark'?'sun':'moon')}</button>
-  <button class="btn hide-m" data-a="logout" title="Signed in as ${esc(me().who)}">${av(me().who,'var(--accent)','sm')}Sign out</button><button class="icon-btn show-m" data-a="logout" aria-label="Sign out">${ico('lock')}</button>`;
+  ${API.on?`<button class="btn hide-m" data-a="sec_open">Security</button><button class="icon-btn show-m" data-a="sec_open" aria-label="Security">${ico('shield')}</button>`:''}<button class="btn hide-m" data-a="logout" title="Signed in as ${esc(me().who)}">${av(me().who,'var(--accent)','sm')}Sign out</button><button class="icon-btn show-m" data-a="logout" aria-label="Sign out">${ico('lock')}</button>`;
   keepFocus($('#top'),()=>{});
 }
 function curTheme(){const t=document.documentElement.getAttribute('data-theme');if(t)return t;return matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}
@@ -2828,6 +2828,20 @@ function showLogin(mode){
    <form id="lf" class="stack" novalidate>${field('Email',`<input class="input" id="lg-e" type="email" autocomplete="username" placeholder="you@salon.co.za">`)}
    ${auth.err?callout(esc(auth.err),'bad','alert'):''}${auth.msg?callout(esc(auth.msg),'good','check'):''}
    <button class="btn pri" style="justify-content:center;padding:11px" type="submit">Send reset link</button><button type="button" class="btn ghost" data-a="login_mode" data-m="in">Back to sign in</button></form>`;
+  else if(auth.mode==='2fa')form=`<h2>Enter your code</h2><p class="muted" style="margin:6px 0 18px">Open your authenticator app and type the 6-digit code for BeautyBusiness. Lost your phone? Use one of your recovery codes instead.</p>
+   <form id="lf" class="stack" novalidate>${field('Code',`<input class="input" id="lg-c" inputmode="text" autocomplete="one-time-code" maxlength="14" placeholder="123456" style="letter-spacing:.15em;font-size:1.2em">`)}
+   ${auth.err?callout(esc(auth.err),'bad','alert'):''}${auth.msg?callout(esc(auth.msg),'good','check'):''}<button class="btn pri" style="justify-content:center;padding:11px" type="submit">Verify and sign in</button><button type="button" class="btn ghost" data-a="tf_lost">Lost your phone and codes? Email me a reset link</button><button type="button" class="btn ghost" data-a="login_mode" data-m="in">Start again</button></form>`;
+  else if(auth.mode==='2fa-reset')form=`<h2>Remove two-factor</h2><p class="muted" style="margin:6px 0 18px">Enter your password to remove two-factor from your account. You can set it up again at your next sign-in.</p>
+   <form id="lf" class="stack" novalidate>${field('Password',`<input class="input" id="lg-p" type="password" autocomplete="current-password">`)}${auth.err?callout(esc(auth.err),'bad','alert'):''}<button class="btn pri" style="justify-content:center;padding:11px" type="submit">Remove two-factor</button><button type="button" class="btn ghost" data-a="login_mode" data-m="in">Back to sign in</button></form>`;
+  else if(auth.mode==='2fa-setup'){const s=(auth.tf&&auth.tf.setup)||{};form=`<h2>Protect this account</h2><p class="muted" style="margin:6px 0 14px">The platform administrator account controls every business, so it needs a second step. Use an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password).</p>
+   <ol class="sm" style="margin:0 0 12px 18px;padding:0;display:grid;gap:4px"><li>Scan the picture, or type the key into your app.</li><li>Type the 6-digit code the app shows.</li></ol>
+   <div style="display:flex;justify-content:center;margin:8px 0"><div style="width:190px;height:190px;background:#fff;padding:6px;border-radius:8px" role="img" aria-label="QR code for your authenticator app">${s.qr||''}</div></div>
+   <p class="xs muted" style="text-align:center;margin:0 0 12px">Or type this key: <code style="user-select:all;word-break:break-all">${esc(s.secret||'')}</code></p>
+   <form id="lf" class="stack" novalidate>${field('6-digit code',`<input class="input" id="lg-c" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="letter-spacing:.15em;font-size:1.2em">`)}
+   ${auth.err?callout(esc(auth.err),'bad','alert'):''}<button class="btn pri" style="justify-content:center;padding:11px" type="submit">Turn on and sign in</button></form>`}
+  else if(auth.mode==='2fa-codes')form=`<h2>Save your recovery codes</h2><p class="muted" style="margin:6px 0 14px">Two-factor is on. If you lose your phone, each code below signs you in <b>once</b>. They are shown only now. Store them somewhere safe, such as a password manager.</p>
+   <pre id="rc" style="background:var(--soft,#f4f1ee);padding:14px;border-radius:10px;columns:2;margin:0 0 12px;font-size:1.05em;user-select:all">${(auth.recovery||[]).map(esc).join('\n')}</pre>
+   <div class="stack"><button type="button" class="btn" data-a="tf_copy">Copy codes</button><button type="button" class="btn pri" style="justify-content:center;padding:11px" data-a="tf_done">I have saved them, continue</button></div>`;
   else form=`<h2>Welcome back</h2><p class="muted" style="margin:6px 0 18px">Sign in to manage your salon.</p>
    <form id="lf" class="stack" novalidate>${field('Email',`<input class="input" id="lg-e" type="email" autocomplete="username" placeholder="you@salon.co.za">`)}
    ${field('Password',`<div class="row nw"><input class="input" id="lg-p" type="password" autocomplete="current-password" placeholder="Your password"><button type="button" class="btn" data-a="login_peek" aria-label="Show password">${ico('eye')}</button></div>`)}
@@ -2838,12 +2852,15 @@ function showLogin(mode){
     <div><h1>Everything the salon does, in one place.</h1><p>Bookings, clients, checkout, stock, payroll, accounting and client care. Secure, mobile-friendly and built for how salons really run.</p></div>
     <small>${ico('shield').replace('<svg','<svg width="14" height="14" style="vertical-align:-2px"')} Business and branch data are kept separate. Every change is logged.</small></div>
    <div class="login-form"><div class="login-card"><button type="button" class="btn ghost sm" data-a="land_back" style="margin:0 0 14px -8px">← Back to website</button>${form}
-    ${API.on?'':`<div class="divider"></div><div class="lbl" style="margin-bottom:6px">Preview with sample data</div><p class="xs muted" style="margin:0 0 8px">This is a demonstration with made-up clients, nothing is saved. Choose a role to look around.</p><div class="chips">${demo}</div>`}</div></div>`;
-  const f=$('#lf');f.addEventListener('submit',e=>{e.preventDefault();loginSubmit()});
-  const first=$('#lg-e');if(first)first.focus();
+    ${API.on?`<p class="xs muted" style="margin-top:16px">By signing in you agree to the <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> and <a href="/legal/privacy" target="_blank" rel="noopener">Privacy policy</a>.</p>`:`<div class="divider"></div><div class="lbl" style="margin-bottom:6px">Preview with sample data</div><p class="xs muted" style="margin:0 0 8px">This is a demonstration with made-up clients, nothing is saved. Choose a role to look around.</p><div class="chips">${demo}</div>`}</div></div>`;
+  const f=$('#lf');if(f)f.addEventListener('submit',e=>{e.preventDefault();loginSubmit()});
+  const first=$('#lg-e')||$('#lg-c');if(first)first.focus();
 }
 async function loginSubmit(){
   if(API.on){
+    if(auth.mode==='2fa'||auth.mode==='2fa-setup'){const c=($('#lg-c').value||'').trim();if(!c){auth.err='Enter the code.';return showLogin(auth.mode)}return tfFinish(auth.mode==='2fa'?'/api/auth/2fa':'/api/auth/2fa/enable',c)}
+    if(auth.mode==='2fa-reset'){const r=await apiFetch('POST','/api/auth/2fa/reset',{token:API.tfResetTok,password:$('#lg-p').value});if(!r.ok){auth.err=r.data.error;return showLogin('2fa-reset')}
+      history.replaceState(null,'',location.pathname);API.tfResetTok=null;auth.err='';auth.msg='Two-factor removed. Sign in again; you will set it up afresh.';return showLogin('in')}
     if(auth.mode==='reset'){const p=$('#lg-p').value,p2=$('#lg-p2').value;if(p!==p2){auth.err='The two passwords don\'t match.';return showLogin('reset')}
       const r=await apiFetch('POST','/api/auth/reset',{token:API.resetTok,password:p});if(!r.ok){auth.err=r.data.error;return showLogin('reset')}
       history.replaceState(null,'',location.pathname);auth.err='';auth.msg='Password updated. Sign in with your new password.';return showLogin('in')}
@@ -2933,7 +2950,7 @@ function showLanding(){
     <li>Clients can book online, and the calendar prevents double-booking</li><li>Responsive on desktop, tablet and mobile</li><li>Secure sign-in, password recovery and role-based access permissions</li><li>Business and branch data isolation</li><li>Audit trails, backups, restore testing and data export</li></ul></div>
    <div class="lp-actions"><button class="btn pri lp-big" data-a="land_login">Login</button></div></section>
   </main>
-  <footer class="lp-foot"><div class="lp-w"><b>BeautyBusiness Dashboard</b> · Salon management in one system</div></footer>`;
+  <footer class="lp-foot"><div class="lp-w"><b>BeautyBusiness Dashboard</b> · Salon management in one system · <a href="/legal/terms">Terms</a> · <a href="/legal/privacy">Privacy</a> · <a href="/legal/refunds">Refunds</a></div></footer>`;
   L.scrollTop=0;
 }
 ACT.land_go=el=>{const t=document.getElementById(el.dataset.t);if(t){t.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});if(el.dataset.t==='lp-main')t.focus({preventScroll:true})}};
@@ -3040,11 +3057,12 @@ function apiExpired(){tokStore(null);API.token=null;clearInterval(API.poll);auth
 async function apiLogin(email,password){
   const r=await apiFetch('POST','/api/auth/login',{email,password});
   if(!r.ok){auth.err=r.data.error||'Sign-in failed.';showLogin('in');const e=$('#lg-e');if(e)e.value=email;return}
+  if(r.data.twofa){auth.tf={ticket:r.data.twofa.ticket,email};auth.err='';return r.data.twofa.mode==='enroll'?tfStart():showLogin('2fa')}
   API.token=r.data.token;API.user=r.data.user;tokStore(API.token);await apiEnter();
 }
 async function apiEnter(){
   const u=API.user;ROLES[u.role].who=u.name;
-  if(u.role==='admin')adminSkeleton();else{const r=await apiLoadState();if(!r.ok){auth.err=r.data.error||'Could not load your data.';return showLogin('in')}}
+  if(u.role==='admin')adminSkeleton();else{const r=await apiLoadState();if(!r.ok&&r.data&&r.data.lapsed)return billingLock();if(!r.ok){auth.err=r.data.error||'Could not load your data.';return showLogin('in')}}
   auth.err='';enterApp({role:u.role,email:u.email});
   clearInterval(API.poll);API.poll=setInterval(apiPoll,6000);
   if(u.mustChange)setTimeout(()=>ACT.pw_open(),400);
@@ -3057,6 +3075,58 @@ async function apiRestore(){
 async function apiLogout(){await apiFetch('POST','/api/auth/logout',{});tokStore(null);API.token=null;clearInterval(API.poll);API.user=null}
 ['click','change','input','keyup'].forEach(ev=>document.addEventListener(ev,()=>{if(API.on)setTimeout(apiTouch,0)},true));
 window.addEventListener('beforeunload',e=>{if(API.on&&API.token&&(API.inflight||Object.keys(stateDiff()).length)){e.preventDefault();e.returnValue=''}});
+
+/* ---- two-factor sign-in ---- */
+async function tfStart(){
+  const r=await apiFetch('POST','/api/auth/2fa/setup',{ticket:auth.tf.ticket});
+  if(!r.ok){auth.err=r.data.error||'Could not start set-up.';auth.tf=null;return showLogin('in')}
+  auth.tf.setup=r.data;showLogin('2fa-setup');
+}
+async function tfFinish(path,code){
+  const r=await apiFetch('POST',path,{ticket:auth.tf.ticket,code});
+  if(!r.ok){auth.err=r.data.error||'That code is not right.';if(r.status===401&&/took too long|sign in again/i.test(r.data.error||'')){auth.tf=null;return showLogin('in')}return showLogin(auth.mode)}
+  API.token=r.data.token;API.user=r.data.user;tokStore(API.token);auth.err='';
+  if(r.data.recovery){auth.recovery=r.data.recovery;return showLogin('2fa-codes')}
+  auth.tf=null;await apiEnter();
+}
+ACT.tf_lost=async()=>{const r=await apiFetch('POST','/api/auth/2fa/lost',{ticket:auth.tf&&auth.tf.ticket});auth.err='';auth.msg=r.ok?r.data.message+(r.data.devToken?' (Development mode: open /?tfreset='+r.data.devToken+')':''):(r.data.error||'Try again.');showLogin('2fa')};
+ACT.tf_copy=async()=>{try{await navigator.clipboard.writeText((auth.recovery||[]).join('\n'));toast('Recovery codes copied')}catch(e){toast('Select the codes and copy them by hand','bad')}};
+ACT.tf_done=async()=>{auth.recovery=null;auth.tf=null;await apiEnter()};
+
+/* ---- subscription lapsed: the owner can only pay or sign out ---- */
+async function billingLock(){
+  auth.on=false;const r=await apiFetch('GET','/api/subscription');
+  if(!r.ok){auth.err=r.data.error||'Your subscription has lapsed.';await apiLogout();return showLogin('in')}
+  const d=r.data,el=$('#login');el.hidden=false;document.body.classList.add('locked');const lp=$('#landing');if(lp)lp.hidden=true;
+  el.innerHTML=`<div class="login-form" style="width:100%"><div class="login-card" style="max-width:640px"><h2>Your subscription has lapsed</h2>
+   <p class="muted" style="margin:6px 0 16px">${d.status==='suspended'?'The free trial or the last paid month has ended.':'The account was stopped.'} Your data is safe. Choose a plan to open ${esc(API.user.tenantName||'your business')} again, staff sign in again straight after payment.</p>
+   ${d.billing==='off'?callout('Online payment is not switched on yet. Please contact BeautyBusiness support.','warn','alert'):''}
+   <div class="stack">${d.tiers.map(t=>`<div class="row" style="justify-content:space-between;gap:12px;border:1px solid var(--line);border-radius:10px;padding:12px 14px"><div><b>${esc(t.label)}</b> <span class="muted sm">${R(t.price)} per month</span><div class="sm muted">${esc(t.blurb)}</div></div><button class="btn pri" data-a="sub_buy" data-p="${esc(t.id)}"${d.billing==='off'?' disabled':''}>Choose</button></div>`).join('')}</div>
+   <div class="divider"></div><button class="btn ghost" data-a="logout">Sign out</button></div></div>`;
+}
+
+/* ---- account security (change password, two-factor) ---- */
+const SEC={st:null,setup:null,codes:null,mode:'',err:'',d:{password:'',code:''}};
+async function secLoad(){const r=await apiFetch('GET','/api/auth/2fa/status');SEC.st=r.ok?r.data:{error:r.data.error};if(ui.modal&&ui.modal.sec)renderModal()}
+ACT.sec_open=()=>{SEC.st=null;SEC.setup=null;SEC.codes=null;SEC.mode='';SEC.err='';SEC.d={password:'',code:''};secLoad();
+  openModal({sec:1,still:true,size:'sm',titleText:'Account security',data:SEC.d,title:()=>'<h2>Account security</h2>',
+  body:()=>{const s=SEC.st;if(!s)return '<p class="muted">Loading…</p>';if(s.error)return callout(esc(s.error),'bad','alert');
+    const err=SEC.err?callout(esc(SEC.err),'bad','alert'):'';
+    if(SEC.codes)return `<p class="sm">Save these recovery codes now. Each works <b>once</b> if you lose your phone. They are not shown again.</p><pre id="rc" style="background:var(--soft,#f4f1ee);padding:12px;border-radius:10px;columns:2;user-select:all">${SEC.codes.map(esc).join('\n')}</pre>`;
+    if(SEC.setup)return `<div class="stack"><p class="sm">Scan with an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password), then type the 6-digit code.</p><div style="display:flex;justify-content:center"><div style="width:170px;height:170px;background:#fff;padding:6px;border-radius:8px" role="img" aria-label="QR code">${SEC.setup.qr||''}</div></div><p class="xs muted" style="text-align:center">Or type this key: <code style="user-select:all;word-break:break-all">${esc(SEC.setup.secret)}</code></p>${field('6-digit code',`<input class="input" data-m="code" value="${esc(SEC.d.code)}" inputmode="numeric" autocomplete="one-time-code" maxlength="7">`)}${err}</div>`;
+    if(SEC.mode==='off'||SEC.mode==='new')return `<div class="stack"><p class="sm">${SEC.mode==='off'?'To turn two-factor off':'To make new recovery codes'}, confirm it is you.</p>${field('Your password',`<input class="input" type="password" data-m="password" value="${esc(SEC.d.password)}" autocomplete="current-password">`)}${field('Current 6-digit code',`<input class="input" data-m="code" value="${esc(SEC.d.code)}" inputmode="numeric" autocomplete="one-time-code" maxlength="7">`)}${err}</div>`;
+    return `<div class="stack"><div class="kv"><span class="muted">Password</span><button class="btn sm" data-a="pw_open">Change password</button></div>
+      <div class="kv"><span class="muted">Two-factor sign-in</span><b>${s.enabled?'On':'Off'}${s.required?' (required)':''}</b></div>
+      ${s.enabled?`<p class="xs muted">${s.recoveryLeft} recovery code${s.recoveryLeft===1?'':'s'} left.</p><div class="row"><button class="btn sm" data-a="sec_mode" data-m="new">New recovery codes</button>${s.required?'':'<button class="btn sm" data-a="sec_mode" data-m="off">Turn off</button>'}</div>`:'<p class="xs muted">Adds a code from your phone to every sign-in, so a stolen password is not enough.</p><button class="btn pri sm" data-a="sec_on">Turn on two-factor</button>'}${err}</div>`},
+  foot:()=>SEC.codes?'<button class="btn" data-a="sec_copy">Copy codes</button><button class="btn pri" data-a="sec_done">I have saved them</button>':SEC.setup?'<button class="btn" data-a="sec_cancel">Cancel</button><button class="btn pri" data-a="sec_confirm">Turn on</button>':SEC.mode?'<button class="btn" data-a="sec_cancel">Back</button><button class="btn pri" data-a="sec_go">Confirm</button>':'<button class="btn" data-a="close">Close</button>'})};
+ACT.sec_mode=el=>{SEC.mode=el.dataset.m;SEC.err='';SEC.d.password='';SEC.d.code='';renderModal()};
+ACT.sec_cancel=async()=>{if(SEC.setup){SEC.setup=null}SEC.mode='';SEC.err='';SEC.d.code='';renderModal()};
+ACT.sec_on=async()=>{const r=await apiFetch('POST','/api/auth/2fa/begin',{});if(!r.ok){SEC.err=r.data.error;return renderModal()}SEC.setup=r.data;SEC.err='';renderModal()};
+ACT.sec_confirm=async()=>{const r=await apiFetch('POST','/api/auth/2fa/confirm',{code:SEC.d.code});if(!r.ok){SEC.err=r.data.error;return renderModal()}SEC.setup=null;SEC.codes=r.data.recovery;SEC.err='';secLoad();renderModal()};
+ACT.sec_go=async()=>{const off=SEC.mode==='off',r=await apiFetch('POST',off?'/api/auth/2fa/disable':'/api/auth/2fa/recovery-new',{password:SEC.d.password,code:SEC.d.code});
+  if(!r.ok){SEC.err=r.data.error;return renderModal()}SEC.err='';SEC.mode='';SEC.d.password='';SEC.d.code='';if(!off)SEC.codes=r.data.recovery;else toast('Two-factor is off');await secLoad();renderModal()};
+ACT.sec_copy=async()=>{try{await navigator.clipboard.writeText((SEC.codes||[]).join('\n'));toast('Recovery codes copied')}catch(e){toast('Select the codes and copy them by hand','bad')}};
+ACT.sec_done=()=>{SEC.codes=null;secLoad();renderModal()};
 
 /* ---- password screens ---- */
 ACT.pw_open=()=>openModal({size:'sm',still:true,titleText:'Change password',data:{old:'',pw:'',pw2:''},title:()=>`<h2>Change password</h2>${API.user&&API.user.mustChange?'<small class="muted">Please set your own password before you continue.</small>':''}`,
@@ -3119,11 +3189,12 @@ const errCard=(d)=>d&&d.error?callout(esc(d.error),'bad','alert'):'';
 function apiUsersCard(t){
   const d=adm('users'+(t||''),'/api/users'+tq(t));if(!d)return card('Users and access',loading());if(d.error)return card('Users and access',errCard(d));
   const roles=Object.entries(ROLES).filter(([k])=>t==='platform'||ui.role==='admin'&&t?k!=='admin':k!=='admin');
-  return card('Users and access',`<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Branch</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${d.users.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.id===(API.user&&API.user.id)||u.role==='admin'?esc(ROLES[u.role]?.name||u.role):`<select class="select" style="width:auto" data-a-change="usr_role" data-id="${u.id}" data-t="${t||''}">${opts(Object.entries(ROLES).filter(([k])=>k!=='admin').map(([k,r])=>[k,r.name]),u.role)}</select>`}</td><td>${esc(u.branch?brOf(u.branch)?.name||u.branch:'All')}</td><td>${u.locked?pill('Locked','bad'):u.active?pill('Active','good'):pill('Off')}</td><td class="xs">${when(u.lastLogin)}</td><td class="num" style="white-space:nowrap">${u.id===(API.user&&API.user.id)?'':`${u.locked?btn('Unlock','usr_do',{c:'sm',d:{id:u.id,op:'unlock',t:t||''}}):''} ${btn(u.active?'Switch off':'Switch on','usr_do',{c:'sm',d:{id:u.id,op:u.active?'off':'on',t:t||''}})} ${btn('Send reset link','usr_do',{c:'sm',d:{id:u.id,op:'reset',t:t||''}})}`}</td></tr>`).join('')}</tbody></table></div>`,{right:btn('Add user','usr_new',{c:'pri sm',i:'plus',d:{t:t||''}}),flush:true});
+  return card('Users and access',`<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Branch</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${d.users.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.id===(API.user&&API.user.id)||u.role==='admin'?esc(ROLES[u.role]?.name||u.role):`<select class="select" style="width:auto" data-a-change="usr_role" data-id="${u.id}" data-t="${t||''}">${opts(Object.entries(ROLES).filter(([k])=>k!=='admin').map(([k,r])=>[k,r.name]),u.role)}</select>`}</td><td>${esc(u.branch?brOf(u.branch)?.name||u.branch:'All')}</td><td>${u.locked?pill('Locked','bad'):u.active?pill('Active','good'):pill('Off')}</td><td class="xs">${when(u.lastLogin)}</td><td class="num" style="white-space:nowrap">${u.id===(API.user&&API.user.id)?'':`${u.locked?btn('Unlock','usr_do',{c:'sm',d:{id:u.id,op:'unlock',t:t||''}}):''} ${btn(u.active?'Switch off':'Switch on','usr_do',{c:'sm',d:{id:u.id,op:u.active?'off':'on',t:t||''}})} ${btn('Send reset link','usr_do',{c:'sm',d:{id:u.id,op:'reset',t:t||''}})}${u.twofa?' '+btn('Reset 2FA','usr_do',{c:'sm',d:{id:u.id,op:'tf',t:t||''}}):''}`}</td></tr>`).join('')}</tbody></table></div>`,{right:btn('Add user','usr_new',{c:'pri sm',i:'plus',d:{t:t||''}}),flush:true});
 }
 ACT.usr_role=async el=>{const r=await apiFetch('PATCH','/api/users/'+el.dataset.id,{role:el.value});toast(r.ok?'Role updated. They will be signed out.':r.data.error,r.ok?undefined:'bad');admBust('users'+el.dataset.t);renderMain()};
 ACT.usr_do=async el=>{const id=el.dataset.id,op=el.dataset.op;let r;
-  if(op==='reset'){r=await apiFetch('POST',`/api/users/${id}/reset`,{});if(r.ok&&r.data.resetToken)openModal({title:'Password reset link',body:`<p class="sm">A reset link was emailed if email is connected. Otherwise give this link to the person yourself. It works once and expires in 30 minutes.</p><div class="field"><label for="rl">Reset link</label><input class="input mono" id="rl" readonly value="${esc(location.origin+'/?reset='+r.data.resetToken)}"></div>`,foot:'<button class="btn pri" data-a="close">Done</button>'});else toast(r.ok?'Reset link sent':r.data.error,r.ok?undefined:'bad')}
+  if(op==='tf'){if(!confirm('Remove two-factor for this person? They will be signed out and can set it up again.'))return;r=await apiFetch('POST',`/api/users/${id}/2fa-reset`,{});toast(r.ok?'Two-factor removed':r.data.error,r.ok?undefined:'bad')}
+  else if(op==='reset'){r=await apiFetch('POST',`/api/users/${id}/reset`,{});if(r.ok&&r.data.resetToken)openModal({title:'Password reset link',body:`<p class="sm">A reset link was emailed if email is connected. Otherwise give this link to the person yourself. It works once and expires in 30 minutes.</p><div class="field"><label for="rl">Reset link</label><input class="input mono" id="rl" readonly value="${esc(location.origin+'/?reset='+r.data.resetToken)}"></div>`,foot:'<button class="btn pri" data-a="close">Done</button>'});else toast(r.ok?'Reset link sent':r.data.error,r.ok?undefined:'bad')}
   else{r=await apiFetch('PATCH','/api/users/'+id,op==='unlock'?{unlock:true}:{active:op==='on'});toast(r.ok?'Updated':r.data.error,r.ok?undefined:'bad')}
   admBust('users'+el.dataset.t);renderMain()};
 ACT.usr_new=el=>{const t=el.dataset.t;openModal({size:'sm',titleText:'Add user',data:{name:'',email:'',role:t==='platform'?'admin':'reception',branch:'',staffId:''},
@@ -3173,7 +3244,7 @@ function adOverview(){
 }
 function adBiz(){
   const o=adm('overview','/api/admin/overview');if(!o)return loading();if(o.error)return errCard(o);
-  return card('Businesses',`<div class="tbl-wrap"><table><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th class="num">Users</th><th class="num">MRR</th><th>Last sign-in</th><th>Last backup</th><th>Audit</th><th></th></tr></thead><tbody>${o.tenants.map(t=>`<tr><td><b>${esc(t.name)}</b><div class="xs muted">${t.id} · ${(t.bytes/1024/1024).toFixed(1)} MB</div></td><td><select class="select" style="width:auto" data-a-change="ad_plan" data-id="${t.id}">${opts(['Trial','Starter','Growth','Pro'].map(p=>[p,p]),t.plan)}</select></td><td>${pill(t.status.replace('_',' '),t.status==='active'?'good':t.status==='suspended'?'bad':'warn')}<div class="xs muted">${esc(({trial:'free trial',active:'pays by card',comped:'complimentary',past_due:'payment late',cancelled:'cancelled',suspended:'suspended',legacy:'not billed'})[t.sub]||t.sub)}</div></td><td class="num">${t.users}</td><td class="num">${R(t.mrr)}</td><td class="xs">${when(t.lastLogin)}</td><td class="xs">${when(t.lastBackup)}</td><td>${t.auditOk?pill('Intact','good'):pill('Broken','bad')}</td><td class="num" style="white-space:nowrap">${t.status==='suspended'?btn('Reactivate (7 days to pay)','ad_status',{c:'sm',d:{id:t.id,s:'active'}}):btn('Suspend','ad_status',{c:'sm bad',d:{id:t.id,s:'suspended'}})}${t.sub!=='comped'&&t.plan!=='Trial'?' '+btn('Make complimentary','ad_comp',{c:'sm',d:{id:t.id,p:t.plan}}):''}</td></tr>`).join('')}</tbody></table></div>`,{flush:true});
+  return card('Businesses',`<div class="tbl-wrap"><table><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th class="num">Users</th><th class="num">MRR</th><th>Last sign-in</th><th>Last backup</th><th>Audit</th><th></th></tr></thead><tbody>${o.tenants.map(t=>`<tr><td><b>${esc(t.name)}</b><div class="xs muted">${t.id} · ${(t.bytes/1024/1024).toFixed(1)} MB</div></td><td><select class="select" style="width:auto" data-a-change="ad_plan" data-id="${t.id}">${opts(['Trial','Starter','Growth','Pro'].map(p=>[p,p]),t.plan)}</select></td><td>${pill((t.status==='lapsed'?'not paid, owner can still pay':t.status.replace('_',' ')),t.status==='active'?'good':(t.status==='suspended'||t.status==='lapsed')?'bad':'warn')}<div class="xs muted">${esc(({trial:'free trial',active:'pays by card',comped:'complimentary',past_due:'payment late',cancelled:'cancelled',suspended:'suspended',legacy:'not billed'})[t.sub]||t.sub)}</div></td><td class="num">${t.users}</td><td class="num">${R(t.mrr)}</td><td class="xs">${when(t.lastLogin)}</td><td class="xs">${when(t.lastBackup)}</td><td>${t.auditOk?pill('Intact','good'):pill('Broken','bad')}</td><td class="num" style="white-space:nowrap">${['suspended','lapsed'].includes(t.status)?btn('Reactivate (7 days to pay)','ad_status',{c:'sm',d:{id:t.id,s:'active'}}):btn('Suspend','ad_status',{c:'sm bad',d:{id:t.id,s:'suspended'}})}${t.sub!=='comped'&&t.plan!=='Trial'?' '+btn('Make complimentary','ad_comp',{c:'sm',d:{id:t.id,p:t.plan}}):''}</td></tr>`).join('')}</tbody></table></div>`,{flush:true});
 }
 ACT.ad_comp=async el=>{const r=await apiFetch('PATCH','/api/admin/tenants/'+el.dataset.id,{comp:true,plan:el.dataset.p});toast(r.ok?'Now complimentary: never billed or suspended automatically':r.data.error,r.ok?undefined:'bad');admBust('overview');renderMain()};
 ACT.ad_plan=async el=>{const r=await apiFetch('PATCH','/api/admin/tenants/'+el.dataset.id,{plan:el.value});toast(r.ok?'Plan updated':r.data.error,r.ok?undefined:'bad');admBust('overview');renderMain()};
@@ -3229,10 +3300,28 @@ function apiSubscriptionCard(){
     ${d.status==='past_due'?`<div class="kv"><span class="muted">Access ends</span><b>${esc(when(d.graceEnds))}</b></div>`:''}
     <div class="kv"><span class="muted">Users</span><b>${d.usage.users} of ${lim(d.limits.users)}</b></div><div class="kv"><span class="muted">Branches</span><b>${d.usage.branches} of ${lim(d.limits.branches)}</b></div>
     <div class="kv"><span class="muted">WhatsApp/SMS messages this month</span><b>${d.usage.msgs} of ${lim(d.limits.msgs)}</b></div>`;
+  const canCancel=billed&&ui.role==='owner'&&['active','past_due'].includes(d.status);
+  const cancelRow=canCancel?`<div style="margin-top:14px"><button class="btn" data-a="sub_cancel">Cancel subscription</button></div>`:d.status==='cancelled'?`<p class="sm" style="margin-top:12px">Your subscription is cancelled. You keep full access until <b>${esc(when(d.paidUntil))}</b>. Choose a plan above if you change your mind.</p>`:'';
   const tiers=billed?`<div class="grid g3" style="margin-top:12px">${d.tiers.map(t=>`<div class="card"><div class="card-b stack"><b>${esc(t.label)}</b><div><span style="font-size:1.4em;font-weight:700">${R(t.price)}</span> <span class="muted sm">per month</span></div><div class="sm muted">${esc(t.blurb)}</div><ul class="sm" style="list-style:none;padding:0;margin:0;display:grid;gap:4px"><li>${t.users==null?'Unlimited users':t.users+' users'}</li><li>${t.branches==null?'Unlimited branches':t.branches+' branch'+(t.branches===1?'':'es')}</li><li>${t.msgs.toLocaleString('en-ZA')} WhatsApp/SMS messages a month</li>${Object.entries(d.featureNames).map(([k,n])=>`<li style="${t[k]?'':'opacity:.5'}"><span aria-hidden="true">${t[k]?'✔':'—'}</span> ${esc(n)}<span class="sr-only">${t[k]?' included':' not included'}</span></li>`).join('')}<li>${esc(t.support)} support</li></ul>${ui.role==='owner'?(d.plan===t.id&&d.status==='active'?pill('Your plan','good'):btn(d.plan===t.id?'Pay for this plan':'Choose '+t.label,'sub_buy',{c:'pri',d:{p:t.id}})):''}</div></div>`).join('')}</div>
-    <p class="xs muted" style="margin-top:8px">Payment is by card through PayFast, taken automatically every month. ${d.billing==='off'?'<b>Online payment is not switched on yet.</b> Contact the platform administrator.':d.billing==='simulated'?'<b>Demo mode: no real card is charged.</b>':''} Cancel any time in your PayFast account; the plan then runs to the end of the month already paid.</p>`:'<p class="sm muted" style="margin-top:12px">Your account is complimentary, so there is nothing to pay.</p>';
-  return card('Subscription',`<div style="padding:12px 16px">${cur}${tiers}</div>`);
+    <p class="xs muted" style="margin-top:8px">Payment is by card through PayFast, taken automatically every month. ${d.billing==='off'?'<b>Online payment is not switched on yet.</b> Contact the platform administrator.':d.billing==='simulated'?'<b>Demo mode: no real card is charged.</b>':''} You can cancel below at any time; the plan then runs to the end of the month already paid.</p>`:'<p class="sm muted" style="margin-top:12px">Your account is complimentary, so there is nothing to pay.</p>';
+  const iv=ui.role==='owner'&&billed?adm('inv','/api/subscription/invoices'):null;
+  const invHtml=iv&&!iv.error?`<h3 style="margin:22px 0 6px">${iv.seller==='tax'?'Tax invoices':'Receipts'}</h3>
+    ${iv.invoices.length?`<div class="tbl-wrap"><table><thead><tr><th>Number</th><th>Date</th><th>Plan</th><th class="num">Total</th><th></th></tr></thead><tbody>${iv.invoices.map(i=>`<tr><td>${esc(i.no)}</td><td>${esc(when(i.ts))}</td><td>${esc(i.plan)}</td><td class="num">${R(i.gross)}</td><td class="num"><button class="btn sm" data-a="inv_view" data-id="${esc(i.id)}">Open</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="sm muted">Your first one appears after your first payment.</p>'}
+    <div class="kv" style="margin-top:10px"><span class="muted">Billed to</span><b>${esc(iv.billing.name||'Your business name')}${iv.billing.vat_no?' · VAT '+esc(iv.billing.vat_no):''}</b></div>
+    <div style="margin-top:8px"><button class="btn sm" data-a="inv_billing">Edit invoice details</button></div>`:'';
+  return card('Subscription',`<div style="padding:12px 16px">${cur}${tiers}${cancelRow}${invHtml}</div>`);
 }
+ACT.sub_cancel=()=>{const d=ADM.c.sub||{};openModal({size:'sm',titleText:'Cancel subscription',title:()=>'<h2>Cancel your subscription?</h2>',
+  body:()=>`<div class="stack"><p>Your monthly PayFast payment will stop. ${d.paidUntil?`You keep full access until <b>${esc(when(d.paidUntil))}</b>, `:''}then the account closes. Your data is kept, and you can subscribe again at any time.</p>${ui.modal.err?callout(esc(ui.modal.err),'bad','alert'):''}</div>`,
+  foot:()=>`<button class="btn" data-a="close">Keep my plan</button><button class="btn pri" data-a="sub_cancel_ok">Yes, cancel</button>`})};
+ACT.sub_cancel_ok=async()=>{const r=await apiFetch('POST','/api/subscription/cancel',{});if(!r.ok){ui.modal.err=r.data.error;return renderModal()}
+  closeModal();delete ADM.c.sub;toast('Subscription cancelled. Access continues until the end of the paid month.');renderMain()};
+ACT.inv_view=async el=>{const r=await apiFetch('GET','/api/subscription/invoices/'+el.dataset.id);if(!r.ok)return toast(r.data.error,'bad');
+  const u=URL.createObjectURL(new Blob([r.data.html],{type:'text/html'}));const w=window.open(u,'_blank');if(!w)toast('Allow pop-ups to open the document','bad');setTimeout(()=>URL.revokeObjectURL(u),60000)};
+ACT.inv_billing=()=>{const b=((ADM.c.inv||{}).billing)||{};openModal({size:'sm',still:true,titleText:'Invoice details',data:{name:b.name||'',address:b.address||'',vatNo:b.vat_no||'',email:b.email||''},title:()=>'<h2>Invoice details</h2><small class="muted">Printed on your next invoice. Past invoices do not change.</small>',
+  body:()=>{const d=ui.modal.data;return `<div class="stack">${field('Business name',`<input class="input" data-m="name" value="${esc(d.name)}" maxlength="120">`)}${field('Address',`<textarea class="input" data-m="address" rows="3" maxlength="300">${esc(d.address)}</textarea>`)}${field('VAT number (if you are VAT registered)',`<input class="input" data-m="vatNo" value="${esc(d.vatNo)}" maxlength="20">`)}${field('Email for invoices',`<input class="input" type="email" data-m="email" value="${esc(d.email)}" maxlength="120">`)}${ui.modal.err?callout(esc(ui.modal.err),'bad','alert'):''}</div>`},
+  foot:()=>'<button class="btn" data-a="close">Cancel</button><button class="btn pri" data-a="inv_billing_ok">Save</button>'})};
+ACT.inv_billing_ok=async()=>{const r=await apiFetch('PUT','/api/subscription/billing',ui.modal.data);if(!r.ok){ui.modal.err=r.data.error;return renderModal()}closeModal();delete ADM.c.inv;toast('Invoice details saved');renderMain()};
 ACT.sub_buy=async el=>{const r=await apiFetch('POST','/api/subscription/checkout',{plan:el.dataset.p});if(!r.ok)return toast(r.data.error,'bad');location.href=r.data.url};
 
 /* ---- locked modules: what a plan does not include ---- */
@@ -3272,6 +3361,7 @@ async function boot(){
     adminSkeleton();
     const rt=new URLSearchParams(location.search).get('reset');
     if(rt){API.resetTok=rt;return showLogin('reset')}
+    const tr=new URLSearchParams(location.search).get('tfreset');if(tr){API.tfResetTok=tr;return showLogin('2fa-reset')}
     if(await apiRestore())return;
     return showLanding();
   }

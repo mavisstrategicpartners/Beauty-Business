@@ -36,6 +36,7 @@ function createApp(opts={}){
     alertWebhook:opts.alertWebhook??process.env.BB_ALERT_WEBHOOK,alertEmail:opts.alertEmail??process.env.BB_ALERT_EMAIL,dbWarnMb:+(opts.dbWarnMb??process.env.BB_DB_WARN_MB??2048),
     bookLimit:+(opts.bookLimit??process.env.BB_BOOK_LIMIT??8),
     webhookKey:opts.webhookKey??process.env.BB_WEBHOOK_KEY,
+    require2fa:opts.require2fa??(process.env.NODE_ENV==='production'&&process.env.BB_ADMIN_2FA!=='0'),   // platform administrator must use an authenticator app
   };
   if(!cfg.webhookKey)cfg.webhookKey=(cfg.dev||cfg.demo)?'dev-webhook-key':crypto.randomBytes(24).toString('hex');   // never a guessable key outside development
   { // demo and development helpers must never face the internet
@@ -61,6 +62,7 @@ function createApp(opts={}){
 
   /* ---------- first-run bootstrap ---------- */
   async function bootstrap(){
+    if(process.env.BB_2FA_RESET&&TF.bootReset(process.env.BB_2FA_RESET))console.warn('[security] Two-factor was reset for '+process.env.BB_2FA_RESET+'. Remove BB_2FA_RESET now.');
     if(db.prepare('SELECT COUNT(*) c FROM tenants').get().c)return;
     const now=Date.now();
     db.prepare("INSERT INTO tenants(id,name,plan,status,created) VALUES('platform','BeautyBusiness Platform','Internal','active',?)").run(now);
@@ -169,11 +171,12 @@ function createApp(opts={}){
     Audit.append(db,tenant,{...who(user),action:'User added',detail:`${b.email} as ${b.role}`});
     return {id,temporaryPassword:b.password?undefined:pw};
   }
-  function userRow(u){return {id:u.id,email:u.email,name:u.name,role:u.role,branch:u.branch,staffId:u.staff_id,active:!!u.active,locked:u.locked_until>Date.now(),lastLogin:u.last_login,created:u.created}}
+  function userRow(u){return {id:u.id,email:u.email,name:u.name,role:u.role,branch:u.branch,staffId:u.staff_id,active:!!u.active,locked:u.locked_until>Date.now(),lastLogin:u.last_login,created:u.created,twofa:TF.enabled(u.id)}}
 
   /* ---------- router ---------- */
   const routes=[];const R=(m,p,f,o={})=>routes.push({m,re:new RegExp('^'+p.replace(/:(\w+)/g,'(?<$1>[^/]+)')+'$'),f,o});
   const need=(roles)=>(u)=>{if(!roles.includes(u.role))throw fail(403,'Your role does not allow this.')};
+  const TF=require('./twofactor')({db,cfg,fail,Auth,Audit,Mon,INT});
   Sub=require('./subscription')({db,cfg,fail,Audit,INT,Mon,Auth});Sub.register(R,need);INT.configure(db,{simulate:!!(cfg.dev||cfg.demo),quota:Sub.msgQuota,used:Sub.msgsUsed});
 
 
@@ -212,13 +215,15 @@ function createApp(opts={}){
   R('GET','/api/health',async()=>({ok:true,mode:'api',version:'1.0.0',demo:cfg.demo,uptime:Math.round((Date.now()-started)/1000)}),{pub:true});
   R('POST','/api/auth/login',async(c)=>{
     if(limited(c.ip))throw fail(429,'Too many requests. Please wait a minute.');
-    const r=await Auth.login(db,cfg.secret,c.body.email,c.body.password,{ip:c.ip,ua:c.req.headers['user-agent']});
+    const r=await Auth.login(db,cfg.secret,c.body.email,c.body.password,{ip:c.ip,ua:c.req.headers['user-agent'],gate:TF.gate});
+    if(r.gate){Audit.append(db,r.user.tenant_id,{userId:r.user.id,who:r.user.name,role:r.user.role,action:'Password accepted',detail:'waiting for two-factor code'});return r.gate}
     if(r.user)Audit.append(db,r.user.tenant_id,{userId:r.user.id,who:r.user.name,role:r.user.role,action:r.token?'Signed in':'Sign-in refused',detail:r.token?'':r.error});
     if(r.error==='locked'&&r.user&&/This account is locked/.test(r.message))Mon.log(db,'warn','lockout',`Account locked: ${r.user.email}`,r.user.tenant_id);
     if(r.error)throw fail(r.error==='locked'?423:401,r.message);
     const full=Auth.authenticate(db,cfg.secret,'Bearer '+r.token).user;
     return {token:r.token,user:pubUser(full)};
   },{pub:true});
+  TF.register(R,need,pubUser,limited);
   R('POST','/api/auth/logout',async(c)=>{Auth.logout(db,c.sid);Audit.append(db,c.user.tenant_id,{...who(c.user),action:'Signed out'});return {ok:true}});
   R('POST','/api/auth/forgot',async(c)=>{
     if(limited(c.ip))throw fail(429,'Too many requests. Please wait a minute.');
@@ -359,7 +364,7 @@ function createApp(opts={}){
     if(b.mode==='comped'&&Plans.PAID.includes(b.plan))Sub.comp(id,b.plan);else Sub.startTrial(id);
     return {id,ownerTemporaryPassword:pw}});
   R('PATCH','/api/admin/tenants/:id',async(c)=>{need(['admin'])(c.user);const t=db.prepare('SELECT * FROM tenants WHERE id=?').get(c.params.id);if(!t||t.id==='platform')throw fail(404,'Not found');
-    const b=c.body;if(b.status){if(!['active','suspended','trial','past_due'].includes(b.status))throw fail(400,'Bad status');if(b.status==='suspended'||!Sub.row(t.id))db.prepare('UPDATE tenants SET status=? WHERE id=?').run(b.status,t.id);else if(['active','past_due','trial'].includes(b.status)&&t.status==='suspended')Sub.reactivate(t.id,+b.graceDays||7);else db.prepare('UPDATE tenants SET status=? WHERE id=?').run(b.status,t.id);if(b.status==='suspended'){const sr=Sub.row(t.id);if(sr)db.prepare("UPDATE subscriptions SET status='suspended',updated=? WHERE tenant_id=?").run(Date.now(),t.id)}if(b.status==='suspended')for(const u of db.prepare('SELECT id FROM users WHERE tenant_id=?').all(t.id))Auth.revokeAll(db,u.id)}
+    const b=c.body;if(b.status){if(!['active','suspended','trial','past_due'].includes(b.status))throw fail(400,'Bad status');if(b.status==='suspended'||!Sub.row(t.id))db.prepare('UPDATE tenants SET status=? WHERE id=?').run(b.status,t.id);else if(['active','past_due','trial'].includes(b.status)&&['suspended','lapsed'].includes(t.status))Sub.reactivate(t.id,+b.graceDays||7);else db.prepare('UPDATE tenants SET status=? WHERE id=?').run(b.status,t.id);if(b.status==='suspended'){const sr=Sub.row(t.id);if(sr)db.prepare("UPDATE subscriptions SET status='suspended',updated=? WHERE tenant_id=?").run(Date.now(),t.id)}if(b.status==='suspended')for(const u of db.prepare('SELECT id FROM users WHERE tenant_id=?').all(t.id))Auth.revokeAll(db,u.id)}
     if(b.comp&&Plans.PAID.includes(b.plan||t.plan))Sub.comp(t.id,b.plan||t.plan);
     else if(b.plan){if(!Plans.PLANS[b.plan]||b.plan==='Internal')throw fail(400,'Unknown plan');const sr=Sub.row(t.id);if(sr&&sr.status==='active')throw fail(409,'This business pays by card. Its plan changes when the owner chooses a new plan under Settings → Subscription, or make it complimentary first.');db.prepare('UPDATE tenants SET plan=? WHERE id=?').run(b.plan,t.id)}
     if(b.flags)db.prepare('UPDATE tenants SET flags=? WHERE id=?').run(JSON.stringify(b.flags),t.id);
@@ -386,6 +391,7 @@ function createApp(opts={}){
     if(url.pathname==='/api/webhooks/whatsapp'&&req.method==='GET'){   // Meta's one-time subscription check
       const tok=process.env.WHATSAPP_VERIFY_TOKEN||'',ok=tok&&url.searchParams.get('hub.mode')==='subscribe'&&url.searchParams.get('hub.verify_token')===tok;
       res.writeHead(ok?200:403,{'Content-Type':'text/plain',...SEC});return res.end(ok?String(url.searchParams.get('hub.challenge')||'').slice(0,200):'forbidden')}
+    {const lm=/^\/legal\/(terms|privacy|refunds)\/?$/.exec(url.pathname);if(lm&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache',...SEC});return res.end(require('./legal').page(lm[1]))}}
     if(/^\/pay\/pm_[0-9a-f]+$/.test(url.pathname)&&req.method==='GET')return payPage(res,url.pathname.slice(5));
     if(/^\/pay\/sub\/sc_[0-9a-f]+$/.test(url.pathname)&&req.method==='GET')return Sub.page(res,url.pathname.slice(9),{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',...SEC,'Content-Security-Policy':"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self' https://www.payfast.co.za https://sandbox.payfast.co.za; connect-src 'self'; frame-ancestors 'none'"},esc);
     if(!url.pathname.startsWith('/api/')&&url.pathname!=='/healthz'){if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});return serveStatic(req,res,url.pathname)}
@@ -393,7 +399,8 @@ function createApp(opts={}){
       const route=routes.map(r=>r.m===req.method?{r,m:r.re.exec(url.pathname)}:null).find(x=>x&&x.m);
       if(!route)throw fail(404,'No such endpoint');
       const c={req,ip:clientIp(req),q:Object.fromEntries(url.searchParams),params:route.m.groups||{},origin:cfg.origin||`http://${req.headers.host}`,body:(req.method==='GET')?{}:await readBody(req,route.r.o.pub||!req.headers.authorization?256e3:8e6)};
-      if(!route.r.o.pub){const a=Auth.authenticate(db,cfg.secret,req.headers.authorization);if(!a)throw fail(401,'Please sign in again.');c.user=a.user;c.sid=a.sid}
+      if(!route.r.o.pub){const a=Auth.authenticate(db,cfg.secret,req.headers.authorization);if(!a)throw fail(401,'Please sign in again.');c.user=a.user;c.sid=a.sid;
+        if(a.user.tstatus==='lapsed'&&!/^\/api\/(me|subscription|auth\/)/.test(url.pathname))throw fail(402,'Your subscription has lapsed. Renew it to open your business again.',{lapsed:true})}
       json(res,200,await route.r.f(c));
     }catch(e){
       if(!e.code||typeof e.code!=='number'){console.error(e);Mon.log(db,'error','server_error',`${req.method} ${url.pathname}: ${e.message}`);return json(res,500,{error:'Something went wrong on our side.'})}

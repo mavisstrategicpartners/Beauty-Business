@@ -47,7 +47,16 @@ const ADAPTERS={
     const subject=m.tenant_id==='platform'?'BeautyBusiness':tname(x.db,m.tenant_id);
     return httpSend('https://api.resend.com/emails',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({from,to:[m.to_addr],subject,text:m.body})},j=>j.id);
   }},
-  sms:{name:'SMS',async send(m,x={}){if(!x.simulate)return NOT_CONNECTED('SMS');return {ok:true,providerId:'sms_'+crypto.randomBytes(6).toString('hex')}}},
+  /* SMS through BulkSMS (a South African provider, HTTP JSON API with a token id and secret). One platform account for every business. */
+  sms:{name:'SMS',async send(m,x={}){
+    const to=e164(m.to_addr);if(!to)return {ok:false,permanent:true,err:'Invalid phone number'};
+    const id=process.env.SMS_TOKEN_ID||'',secret=process.env.SMS_TOKEN_SECRET||'';
+    if(!id||!secret){if(!x.simulate)return NOT_CONNECTED('SMS');return {ok:true,providerId:'sms_'+crypto.randomBytes(6).toString('hex')}}
+    const body={to:'+'+to,body:waParam(m.body,600).replace(/ {2,}/g,' '),encoding:'UNICODE'};   // UNICODE so names with accents arrive intact
+    if(process.env.SMS_SENDER)body.from=String(process.env.SMS_SENDER).slice(0,11);
+    return httpSend(process.env.SMS_API_URL||'https://api.bulksms.com/v1/messages',{method:'POST',headers:{'content-type':'application/json',authorization:'Basic '+Buffer.from(id+':'+secret).toString('base64')},body:JSON.stringify(body)},
+      j=>{const r=Array.isArray(j)?j[0]:j;return r&&r.id?String(r.id):null});
+  }},
 };
 function enqueue(db,tenant,{channel,to,body,idem}){
   if(!ADAPTERS[channel])return {error:'Unknown channel'};
@@ -153,7 +162,7 @@ function parseBankCsv(csv){
 const INTEGRATIONS=[
   {id:'whatsapp',name:'WhatsApp Business',mode:'simulated',needs:'Meta-approved business account + message templates'},
   {id:'email',name:'Email (SMTP / transactional)',mode:'simulated',needs:'SMTP credentials or a provider API key'},
-  {id:'sms',name:'SMS',mode:'simulated',needs:'Bulk SMS provider account'},
+  {id:'sms',name:'SMS',mode:'simulated',needs:'BulkSMS account (SMS_TOKEN_ID, SMS_TOKEN_SECRET)'},
   {id:'card',name:'Card payments',mode:'simulated',needs:'Payment provider merchant account (e.g. PayFast, Yoco, Peach)'},
   {id:'bank',name:'Bank feed',mode:'simulated (CSV import)',needs:'Bank/aggregator API agreement'},
   {id:'accounting',name:'Accounting export',mode:'built in (CSV)',needs:'Optional: Xero / Sage connector'},

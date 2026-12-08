@@ -19,6 +19,9 @@ const {chromium}=require('playwright');const {createApp}=require('../server/serv
  await pg.click('#ok');await pg.waitForURL(/subscribed=1/);ok('simulated payment returns to the app');
  await pg.waitForFunction(()=>typeof API!=='undefined'&&API.on&&document.body.classList.contains('locked')===false,null,{timeout:8000}).catch(()=>{});
  const row=app.db.prepare('SELECT plan,status FROM subscriptions WHERE tenant_id=?').get(c.id);assert.deepEqual({...row},{plan:'Growth',status:'active'});ok('plan is Growth and active in the database');
+ await pg.waitForSelector('text=Good morning');await pg.evaluate(()=>{delete ADM.c.sub;delete ADM.c.inv;ui.tab.su='sub';go('setup');renderMain()});await pg.waitForSelector('text=Edit invoice details');
+ assert.match(await pg.innerText('#main'),/BB-\d{4}-000001/);ok('receipt appears under Subscription after payment');
+ const [pop]=await Promise.all([pg.context().waitForEvent('page'),pg.click('[data-a="inv_view"]')]);await pop.waitForLoadState();assert.match(await pop.innerText('body'),/Receipt/);await pop.close();ok('receipt opens as a printable page');
  // the administrator's business list
  const a=await (await b.newContext({viewport:{width:1440,height:900}})).newPage();a.on('pageerror',e=>errs.push(e.message));
  await login(a,'platform@beautybusiness.example');await a.waitForFunction(()=>typeof API!=='undefined'&&API.on&&document.body.classList.contains('locked')===false,null,{timeout:8000});

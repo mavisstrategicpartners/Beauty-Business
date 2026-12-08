@@ -98,11 +98,12 @@ function apiExpired(){tokStore(null);API.token=null;clearInterval(API.poll);auth
 async function apiLogin(email,password){
   const r=await apiFetch('POST','/api/auth/login',{email,password});
   if(!r.ok){auth.err=r.data.error||'Sign-in failed.';showLogin('in');const e=$('#lg-e');if(e)e.value=email;return}
+  if(r.data.twofa){auth.tf={ticket:r.data.twofa.ticket,email};auth.err='';return r.data.twofa.mode==='enroll'?tfStart():showLogin('2fa')}
   API.token=r.data.token;API.user=r.data.user;tokStore(API.token);await apiEnter();
 }
 async function apiEnter(){
   const u=API.user;ROLES[u.role].who=u.name;
-  if(u.role==='admin')adminSkeleton();else{const r=await apiLoadState();if(!r.ok){auth.err=r.data.error||'Could not load your data.';return showLogin('in')}}
+  if(u.role==='admin')adminSkeleton();else{const r=await apiLoadState();if(!r.ok&&r.data&&r.data.lapsed)return billingLock();if(!r.ok){auth.err=r.data.error||'Could not load your data.';return showLogin('in')}}
   auth.err='';enterApp({role:u.role,email:u.email});
   clearInterval(API.poll);API.poll=setInterval(apiPoll,6000);
   if(u.mustChange)setTimeout(()=>ACT.pw_open(),400);
@@ -115,6 +116,58 @@ async function apiRestore(){
 async function apiLogout(){await apiFetch('POST','/api/auth/logout',{});tokStore(null);API.token=null;clearInterval(API.poll);API.user=null}
 ['click','change','input','keyup'].forEach(ev=>document.addEventListener(ev,()=>{if(API.on)setTimeout(apiTouch,0)},true));
 window.addEventListener('beforeunload',e=>{if(API.on&&API.token&&(API.inflight||Object.keys(stateDiff()).length)){e.preventDefault();e.returnValue=''}});
+
+/* ---- two-factor sign-in ---- */
+async function tfStart(){
+  const r=await apiFetch('POST','/api/auth/2fa/setup',{ticket:auth.tf.ticket});
+  if(!r.ok){auth.err=r.data.error||'Could not start set-up.';auth.tf=null;return showLogin('in')}
+  auth.tf.setup=r.data;showLogin('2fa-setup');
+}
+async function tfFinish(path,code){
+  const r=await apiFetch('POST',path,{ticket:auth.tf.ticket,code});
+  if(!r.ok){auth.err=r.data.error||'That code is not right.';if(r.status===401&&/took too long|sign in again/i.test(r.data.error||'')){auth.tf=null;return showLogin('in')}return showLogin(auth.mode)}
+  API.token=r.data.token;API.user=r.data.user;tokStore(API.token);auth.err='';
+  if(r.data.recovery){auth.recovery=r.data.recovery;return showLogin('2fa-codes')}
+  auth.tf=null;await apiEnter();
+}
+ACT.tf_lost=async()=>{const r=await apiFetch('POST','/api/auth/2fa/lost',{ticket:auth.tf&&auth.tf.ticket});auth.err='';auth.msg=r.ok?r.data.message+(r.data.devToken?' (Development mode: open /?tfreset='+r.data.devToken+')':''):(r.data.error||'Try again.');showLogin('2fa')};
+ACT.tf_copy=async()=>{try{await navigator.clipboard.writeText((auth.recovery||[]).join('\n'));toast('Recovery codes copied')}catch(e){toast('Select the codes and copy them by hand','bad')}};
+ACT.tf_done=async()=>{auth.recovery=null;auth.tf=null;await apiEnter()};
+
+/* ---- subscription lapsed: the owner can only pay or sign out ---- */
+async function billingLock(){
+  auth.on=false;const r=await apiFetch('GET','/api/subscription');
+  if(!r.ok){auth.err=r.data.error||'Your subscription has lapsed.';await apiLogout();return showLogin('in')}
+  const d=r.data,el=$('#login');el.hidden=false;document.body.classList.add('locked');const lp=$('#landing');if(lp)lp.hidden=true;
+  el.innerHTML=`<div class="login-form" style="width:100%"><div class="login-card" style="max-width:640px"><h2>Your subscription has lapsed</h2>
+   <p class="muted" style="margin:6px 0 16px">${d.status==='suspended'?'The free trial or the last paid month has ended.':'The account was stopped.'} Your data is safe. Choose a plan to open ${esc(API.user.tenantName||'your business')} again, staff sign in again straight after payment.</p>
+   ${d.billing==='off'?callout('Online payment is not switched on yet. Please contact BeautyBusiness support.','warn','alert'):''}
+   <div class="stack">${d.tiers.map(t=>`<div class="row" style="justify-content:space-between;gap:12px;border:1px solid var(--line);border-radius:10px;padding:12px 14px"><div><b>${esc(t.label)}</b> <span class="muted sm">${R(t.price)} per month</span><div class="sm muted">${esc(t.blurb)}</div></div><button class="btn pri" data-a="sub_buy" data-p="${esc(t.id)}"${d.billing==='off'?' disabled':''}>Choose</button></div>`).join('')}</div>
+   <div class="divider"></div><button class="btn ghost" data-a="logout">Sign out</button></div></div>`;
+}
+
+/* ---- account security (change password, two-factor) ---- */
+const SEC={st:null,setup:null,codes:null,mode:'',err:'',d:{password:'',code:''}};
+async function secLoad(){const r=await apiFetch('GET','/api/auth/2fa/status');SEC.st=r.ok?r.data:{error:r.data.error};if(ui.modal&&ui.modal.sec)renderModal()}
+ACT.sec_open=()=>{SEC.st=null;SEC.setup=null;SEC.codes=null;SEC.mode='';SEC.err='';SEC.d={password:'',code:''};secLoad();
+  openModal({sec:1,still:true,size:'sm',titleText:'Account security',data:SEC.d,title:()=>'<h2>Account security</h2>',
+  body:()=>{const s=SEC.st;if(!s)return '<p class="muted">Loading…</p>';if(s.error)return callout(esc(s.error),'bad','alert');
+    const err=SEC.err?callout(esc(SEC.err),'bad','alert'):'';
+    if(SEC.codes)return `<p class="sm">Save these recovery codes now. Each works <b>once</b> if you lose your phone. They are not shown again.</p><pre id="rc" style="background:var(--soft,#f4f1ee);padding:12px;border-radius:10px;columns:2;user-select:all">${SEC.codes.map(esc).join('\n')}</pre>`;
+    if(SEC.setup)return `<div class="stack"><p class="sm">Scan with an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password), then type the 6-digit code.</p><div style="display:flex;justify-content:center"><div style="width:170px;height:170px;background:#fff;padding:6px;border-radius:8px" role="img" aria-label="QR code">${SEC.setup.qr||''}</div></div><p class="xs muted" style="text-align:center">Or type this key: <code style="user-select:all;word-break:break-all">${esc(SEC.setup.secret)}</code></p>${field('6-digit code',`<input class="input" data-m="code" value="${esc(SEC.d.code)}" inputmode="numeric" autocomplete="one-time-code" maxlength="7">`)}${err}</div>`;
+    if(SEC.mode==='off'||SEC.mode==='new')return `<div class="stack"><p class="sm">${SEC.mode==='off'?'To turn two-factor off':'To make new recovery codes'}, confirm it is you.</p>${field('Your password',`<input class="input" type="password" data-m="password" value="${esc(SEC.d.password)}" autocomplete="current-password">`)}${field('Current 6-digit code',`<input class="input" data-m="code" value="${esc(SEC.d.code)}" inputmode="numeric" autocomplete="one-time-code" maxlength="7">`)}${err}</div>`;
+    return `<div class="stack"><div class="kv"><span class="muted">Password</span><button class="btn sm" data-a="pw_open">Change password</button></div>
+      <div class="kv"><span class="muted">Two-factor sign-in</span><b>${s.enabled?'On':'Off'}${s.required?' (required)':''}</b></div>
+      ${s.enabled?`<p class="xs muted">${s.recoveryLeft} recovery code${s.recoveryLeft===1?'':'s'} left.</p><div class="row"><button class="btn sm" data-a="sec_mode" data-m="new">New recovery codes</button>${s.required?'':'<button class="btn sm" data-a="sec_mode" data-m="off">Turn off</button>'}</div>`:'<p class="xs muted">Adds a code from your phone to every sign-in, so a stolen password is not enough.</p><button class="btn pri sm" data-a="sec_on">Turn on two-factor</button>'}${err}</div>`},
+  foot:()=>SEC.codes?'<button class="btn" data-a="sec_copy">Copy codes</button><button class="btn pri" data-a="sec_done">I have saved them</button>':SEC.setup?'<button class="btn" data-a="sec_cancel">Cancel</button><button class="btn pri" data-a="sec_confirm">Turn on</button>':SEC.mode?'<button class="btn" data-a="sec_cancel">Back</button><button class="btn pri" data-a="sec_go">Confirm</button>':'<button class="btn" data-a="close">Close</button>'})};
+ACT.sec_mode=el=>{SEC.mode=el.dataset.m;SEC.err='';SEC.d.password='';SEC.d.code='';renderModal()};
+ACT.sec_cancel=async()=>{if(SEC.setup){SEC.setup=null}SEC.mode='';SEC.err='';SEC.d.code='';renderModal()};
+ACT.sec_on=async()=>{const r=await apiFetch('POST','/api/auth/2fa/begin',{});if(!r.ok){SEC.err=r.data.error;return renderModal()}SEC.setup=r.data;SEC.err='';renderModal()};
+ACT.sec_confirm=async()=>{const r=await apiFetch('POST','/api/auth/2fa/confirm',{code:SEC.d.code});if(!r.ok){SEC.err=r.data.error;return renderModal()}SEC.setup=null;SEC.codes=r.data.recovery;SEC.err='';secLoad();renderModal()};
+ACT.sec_go=async()=>{const off=SEC.mode==='off',r=await apiFetch('POST',off?'/api/auth/2fa/disable':'/api/auth/2fa/recovery-new',{password:SEC.d.password,code:SEC.d.code});
+  if(!r.ok){SEC.err=r.data.error;return renderModal()}SEC.err='';SEC.mode='';SEC.d.password='';SEC.d.code='';if(!off)SEC.codes=r.data.recovery;else toast('Two-factor is off');await secLoad();renderModal()};
+ACT.sec_copy=async()=>{try{await navigator.clipboard.writeText((SEC.codes||[]).join('\n'));toast('Recovery codes copied')}catch(e){toast('Select the codes and copy them by hand','bad')}};
+ACT.sec_done=()=>{SEC.codes=null;secLoad();renderModal()};
 
 /* ---- password screens ---- */
 ACT.pw_open=()=>openModal({size:'sm',still:true,titleText:'Change password',data:{old:'',pw:'',pw2:''},title:()=>`<h2>Change password</h2>${API.user&&API.user.mustChange?'<small class="muted">Please set your own password before you continue.</small>':''}`,

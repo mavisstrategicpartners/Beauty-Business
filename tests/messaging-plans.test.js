@@ -6,7 +6,7 @@ const boot=async()=>{const app=createApp({port:0,dbFile:':memory:',demo:true,rat
   const login=async(e,p='Salon#2026')=>(await call('POST','/api/auth/login',{email:e,password:p})).j.token;return {app,call,login,base}};
 const biz=async(x,adm,plan)=>{const c=await x.call('POST','/api/admin/tenants',{name:'Plan Salon '+crypto.randomBytes(2).toString('hex'),ownerName:'Pia',ownerEmail:`p${crypto.randomBytes(3).toString('hex')}@other.example`,mode:'comped',plan},adm);assert.equal(c.s,200,c.txt);
   const email=x.app.db.prepare("SELECT email FROM users WHERE tenant_id=? AND role='owner'").get(c.j.id).email;x.app.db.prepare('UPDATE users SET must_change=0').run();return {id:c.j.id,tok:await x.login(email,c.j.ownerTemporaryPassword)}};
-const realFetch=global.fetch;const mockFetch=(handler)=>{global.fetch=async(u,i)=>/graph\.facebook\.com|api\.resend\.com/.test(String(u))?handler(String(u),i):realFetch(u,i)};
+const realFetch=global.fetch;const mockFetch=(handler)=>{global.fetch=async(u,i)=>/graph\.facebook\.com|api\.resend\.com|api\.bulksms\.com/.test(String(u))?handler(String(u),i):realFetch(u,i)};
 const resp=(status,obj)=>({ok:status<400,status,json:async()=>obj});
 
 test('modules are locked by plan on the server, with a clear upgrade message',async()=>{
@@ -80,3 +80,17 @@ test('Meta webhook: verification, signature, receipts and client replies reach t
     assert.equal((await hit({entry:[{changes:[{value:{messages:[{from:'27000000000',type:'text',text:{body:'1'},id:'m1'}]}}]}]})).s,200);
     delete process.env.WHATSAPP_APP_SECRET;assert.equal((await hit({entry:[]})).s,401,'without an app secret the webhook is closed');
   }finally{delete process.env.WHATSAPP_APP_SECRET;delete process.env.WHATSAPP_VERIFY_TOKEN;await x.app.close()}});
+
+test('SMS (BulkSMS): basic auth, +27 number, accents kept, retries and permanent failures',async()=>{
+  const x=await boot();process.env.SMS_TOKEN_ID='tid';process.env.SMS_TOKEN_SECRET='tsec';process.env.SMS_SENDER='Ubuhle';
+  try{
+    let seen;mockFetch((u,i)=>{seen={u,i,b:JSON.parse(i.body)};return resp(201,[{id:'1234567',type:'SENT'}])});
+    const m=await INT.deliver(x.app.db,INT.enqueue(x.app.db,'t1',{channel:'sms',to:'082 123 4567',body:'Your booking is tomorrow at 10:00',idem:'s1'}).message.id);
+    assert.equal(m.status,'sent');assert.equal(m.provider_id,'1234567');assert.match(seen.u,/api\.bulksms\.com\/v1\/messages/);
+    assert.equal(seen.i.headers.authorization,'Basic '+Buffer.from('tid:tsec').toString('base64'));assert.equal(seen.b.to,'+27821234567');assert.equal(seen.b.from,'Ubuhle');
+    mockFetch(()=>resp(503,{detail:'busy'}));
+    let r=await INT.deliver(x.app.db,INT.enqueue(x.app.db,'t1',{channel:'sms',to:'0821234567',body:'hi',idem:'s2'}).message.id);assert.equal(r.status,'retry');
+    mockFetch(()=>resp(400,{detail:'Invalid msisdn'}));
+    r=await INT.deliver(x.app.db,INT.enqueue(x.app.db,'t1',{channel:'sms',to:'0821234567',body:'hi',idem:'s3'}).message.id);assert.equal(r.status,'dead');
+    r=await INT.deliver(x.app.db,INT.enqueue(x.app.db,'t1',{channel:'sms',to:'12',body:'hi',idem:'s4'}).message.id);assert.equal(r.status,'dead','invalid numbers never sent');
+  }finally{global.fetch=realFetch;delete process.env.SMS_TOKEN_ID;delete process.env.SMS_TOKEN_SECRET;delete process.env.SMS_SENDER;await x.app.close()}});

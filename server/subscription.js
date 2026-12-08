@@ -24,6 +24,7 @@ const ORDER=['merchant_id','merchant_key','return_url','cancel_url','notify_url'
 module.exports=function(ctx){
   const {db,cfg,fail,Audit,INT,Mon,Auth}=ctx;
   const pf=()=>platformPF(cfg);
+  const Inv=require('./invoices')(db);
   const row=(t)=>db.prepare('SELECT * FROM subscriptions WHERE tenant_id=?').get(t);
   const tenant=(t)=>db.prepare('SELECT * FROM tenants WHERE id=?').get(t);
   const ev=(t,kind,amount,pfId,detail)=>db.prepare('INSERT INTO sub_events(id,tenant_id,ts,kind,amount,pf_id,detail) VALUES(?,?,?,?,?,?,?)').run(rid('se_'),t,Date.now(),kind,amount??null,pfId||null,detail||'');
@@ -97,14 +98,17 @@ module.exports=function(ctx){
     const s=row(tenantId);
     if(status==='COMPLETE'){
       if(pfId){const dup=db.prepare('SELECT 1 FROM sub_events WHERE pf_id=?').get(pfId);if(dup)return {ok:true,duplicate:true}}
+      let inv=null;
       const oldToken=s&&s.pf_token&&token&&s.pf_token!==token?s.pf_token:null;
       db.tx(()=>{
         db.prepare('INSERT INTO subscriptions(tenant_id,status,plan,pf_token,last_paid,paid_until,grace_ends,trial_ends,updated) VALUES(?,?,?,?,?,?,NULL,NULL,?) ON CONFLICT(tenant_id) DO UPDATE SET status=excluded.status,plan=excluded.plan,pf_token=COALESCE(excluded.pf_token,subscriptions.pf_token),last_paid=excluded.last_paid,paid_until=excluded.paid_until,grace_ends=NULL,trial_ends=NULL,updated=excluded.updated')
           .run(tenantId,'active',plan,token||null,now,now+35*DAY,now);
         setTenant(tenantId,{plan,status:'active'});ev(tenantId,'paid',amount,pfId,plan);
+        inv=Inv.issue(tenantId,{plan,amount,pfId,ts:now});
         if(checkoutId)db.prepare("UPDATE sub_checkouts SET status='paid' WHERE id=?").run(checkoutId);
       });
       Audit.append(db,tenantId,{who:'PayFast',role:'system',action:'Subscription payment received',detail:`${plan} R${Number(amount).toFixed(2)}`});
+      if(inv)notifyOwner(tenantId,'paid:'+inv.no,`Thank you. We received your BeautyBusiness ${plan} payment of R${Number(amount).toFixed(2)}. Your ${inv.kind==='tax_invoice'?'tax invoice':'receipt'} ${inv.no} is under Settings → Subscription.`);
       Audit.append(db,'platform',{who:'PayFast',role:'system',action:'Subscription payment received',detail:`${t.name}: ${plan} R${Number(amount).toFixed(2)}`});
       if(oldToken)cancelAtPayFast(oldToken).catch(e=>Mon.log(db,'warn','sub_cancel_failed',`Could not cancel the old subscription ${oldToken}: ${e.message}. Cancel it in the PayFast dashboard.`,tenantId));
       return {ok:true};
@@ -152,6 +156,21 @@ module.exports=function(ctx){
     if(!r.ok)throw new Error('PayFast answered '+r.status);
   }
 
+  /* Owner cancels: stops the PayFast recurring charge, access continues to the end of the month already paid. */
+  async function cancel(t,user){
+    const s=row(t);if(!s||!['active','past_due'].includes(s.status))throw fail(400,s&&s.status==='cancelled'?'Your subscription is already cancelled.':'There is no active paid subscription to cancel.');
+    const simulated=!s.pf_token||/^simtok_/.test(s.pf_token)||pf().mode==='simulated';
+    if(!simulated){try{await cancelAtPayFast(s.pf_token)}catch(e){Mon.log(db,'warn','sub_cancel_failed',`Cancel for ${t} failed: ${e.message}`,t);
+      throw fail(502,'We could not reach PayFast to stop your monthly payment. Nothing has changed. Please try again shortly, or cancel it yourself in your PayFast account under Subscriptions.')}}
+    const now=Date.now(),until=s.status==='past_due'?now:(s.paid_until||now);
+    db.prepare("UPDATE subscriptions SET status='cancelled',paid_until=?,grace_ends=NULL,updated=? WHERE tenant_id=?").run(until,now,t);
+    if(s.status==='past_due')setTenant(t,{status:'active'});
+    ev(t,'cancelled',null,null,'by owner');
+    Audit.append(db,t,{userId:user.id,who:user.name,role:user.role,action:'Subscription cancelled',detail:'by owner'});
+    Audit.append(db,'platform',{who:user.name,role:'owner',action:'Subscription cancelled by owner',detail:tenant(t).name});
+    return {ok:true,accessUntil:until};
+  }
+
   /* ---------- the hourly billing job: trial end, missed payments, grace, suspension ---------- */
   function billing(now=Date.now()){
     const out={lapsed:0,pastDue:0,suspended:0,reminded:0};
@@ -176,7 +195,7 @@ module.exports=function(ctx){
     return out;
   }
   function suspend(t,name,why){
-    db.prepare("UPDATE subscriptions SET status='suspended',updated=? WHERE tenant_id=?").run(Date.now(),t);setTenant(t,{status:'suspended'});
+    db.prepare("UPDATE subscriptions SET status='suspended',updated=? WHERE tenant_id=?").run(Date.now(),t);setTenant(t,{status:'lapsed'});   // 'lapsed' = stopped for non-payment: staff and the booking page are off, the owner can still sign in to pay
     for(const u of db.prepare('SELECT id FROM users WHERE tenant_id=?').all(t))Auth.revokeAll(db,u.id);
     ev(t,'suspended',null,null,why);Audit.append(db,'platform',{who:'Billing',role:'system',action:'Business suspended',detail:`${name}: ${why}`});
     Mon.log(db,'warn','sub_suspended',`${name} was suspended: ${why}`,t);
@@ -194,7 +213,7 @@ module.exports=function(ctx){
     const wrap=(b)=>`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Subscribe</title><body style="font:16px system-ui;max-width:420px;margin:12vh auto;padding:0 20px;text-align:center">${b}</body>`;
     if(!co||co.status!=='pending'||Date.now()-co.created>2*3600e3){res.writeHead(200,H);return res.end(wrap('<h1>Link not active</h1><p>This subscription link has expired or was already used. Start again from Settings → Subscription.</p>'))}
     const p=pf();
-    if(p.mode==='simulated'){res.writeHead(200,H);return res.end(wrap(`<h1>Test subscription</h1><p>${esc(co.plan)} · R${co.amount.toFixed(2)} per month</p><p style="color:#a15c00">Demo mode: no real card is charged.</p><button id=ok style="padding:12px 20px;font-size:16px">Simulate successful payment</button><script>document.getElementById('ok').onclick=async()=>{await fetch('/api/platform/sim',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:${JSON.stringify(co.id)}})});location.href='/?subscribed=1'}</script>`))}
+    if(p.mode==='simulated'){res.writeHead(200,H);return res.end(wrap(`<h1>Test subscription</h1><p>${esc(co.plan)} · R${co.amount.toFixed(2)} per month</p><p style="color:#a15c00">Demo mode: no real card is charged.</p><p style="font-size:13px">By subscribing you agree to the <a href="/legal/terms">Terms</a> and <a href="/legal/refunds">cancellation terms</a>.</p><button id=ok style="padding:12px 20px;font-size:16px">Simulate successful payment</button><script>document.getElementById('ok').onclick=async()=>{await fetch('/api/platform/sim',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:${JSON.stringify(co.id)}})});location.href='/?subscribed=1'}</script>`))}
     const f=fieldsFor(co,'');
     res.writeHead(200,H);res.end(wrap(`<h1>Taking you to PayFast…</h1><form id=f method=post action="${esc(f.action)}">${Object.entries(f.fields).map(([k,v])=>`<input type=hidden name="${esc(k)}" value="${esc(v)}">`).join('')}<noscript><button>Continue to PayFast</button></noscript></form><script>document.getElementById('f').submit()</script>`));
   }
@@ -204,6 +223,12 @@ module.exports=function(ctx){
     R('GET','/api/subscription',async(c)=>{if(c.user.role==='admin')throw fail(403,'Platform administrators have no subscription.');return summary(c.user.tenant_id)});
     R('POST','/api/subscription/checkout',async(c)=>{need(['owner'])(c.user);const r=checkout(c.user.tenant_id,String(c.body.plan||''),c.user,c.origin);
       Audit.append(db,c.user.tenant_id,{userId:c.user.id,who:c.user.name,role:c.user.role,action:'Subscription checkout started',detail:c.body.plan});return r});
+    R('GET','/api/subscription/invoices',async(c)=>{need(['owner'])(c.user);return {invoices:Inv.list(c.user.tenant_id),billing:Inv.billing(c.user.tenant_id),seller:Inv.seller().vatNo?'tax':'receipt'}});
+    R('GET','/api/subscription/invoices/:id',async(c)=>{need(['owner'])(c.user);const i=Inv.get(c.user.tenant_id,c.params.id);if(!i)throw fail(404,'Not found');return {html:Inv.html(i),no:i.no}});
+    R('PUT','/api/subscription/billing',async(c)=>{need(['owner'])(c.user);const b=Inv.saveBilling(c.user.tenant_id,c.body||{});Audit.append(db,c.user.tenant_id,{userId:c.user.id,who:c.user.name,role:c.user.role,action:'Invoice details changed'});return {billing:b}});
+    R('GET','/api/admin/invoices',async(c)=>{need(['admin'])(c.user);const f=+c.q.from||0,t=+c.q.to||Date.now()+864e5;
+      return {invoices:db.prepare('SELECT i.no,i.ts,i.plan,i.kind,i.gross,i.vat,i.net,i.tenant_id,t.name FROM sub_invoices i JOIN tenants t ON t.id=i.tenant_id WHERE i.ts>=? AND i.ts<=? ORDER BY i.ts').all(f,t)}});
+    R('POST','/api/subscription/cancel',async(c)=>{need(['owner'])(c.user);return cancel(c.user.tenant_id,c.user)});
     R('POST','/api/platform/itn',async(c)=>{
       const v=await verifyItn(c.body.__raw||'',c.ip);
       if(!v.ok){Mon.log(db,'warn','sub_itn_rejected',v.error||'rejected',null);throw fail(400,'rejected')}

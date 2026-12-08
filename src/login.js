@@ -18,6 +18,20 @@ function showLogin(mode){
    <form id="lf" class="stack" novalidate>${field('Email',`<input class="input" id="lg-e" type="email" autocomplete="username" placeholder="you@salon.co.za">`)}
    ${auth.err?callout(esc(auth.err),'bad','alert'):''}${auth.msg?callout(esc(auth.msg),'good','check'):''}
    <button class="btn pri" style="justify-content:center;padding:11px" type="submit">Send reset link</button><button type="button" class="btn ghost" data-a="login_mode" data-m="in">Back to sign in</button></form>`;
+  else if(auth.mode==='2fa')form=`<h2>Enter your code</h2><p class="muted" style="margin:6px 0 18px">Open your authenticator app and type the 6-digit code for BeautyBusiness. Lost your phone? Use one of your recovery codes instead.</p>
+   <form id="lf" class="stack" novalidate>${field('Code',`<input class="input" id="lg-c" inputmode="text" autocomplete="one-time-code" maxlength="14" placeholder="123456" style="letter-spacing:.15em;font-size:1.2em">`)}
+   ${auth.err?callout(esc(auth.err),'bad','alert'):''}${auth.msg?callout(esc(auth.msg),'good','check'):''}<button class="btn pri" style="justify-content:center;padding:11px" type="submit">Verify and sign in</button><button type="button" class="btn ghost" data-a="tf_lost">Lost your phone and codes? Email me a reset link</button><button type="button" class="btn ghost" data-a="login_mode" data-m="in">Start again</button></form>`;
+  else if(auth.mode==='2fa-reset')form=`<h2>Remove two-factor</h2><p class="muted" style="margin:6px 0 18px">Enter your password to remove two-factor from your account. You can set it up again at your next sign-in.</p>
+   <form id="lf" class="stack" novalidate>${field('Password',`<input class="input" id="lg-p" type="password" autocomplete="current-password">`)}${auth.err?callout(esc(auth.err),'bad','alert'):''}<button class="btn pri" style="justify-content:center;padding:11px" type="submit">Remove two-factor</button><button type="button" class="btn ghost" data-a="login_mode" data-m="in">Back to sign in</button></form>`;
+  else if(auth.mode==='2fa-setup'){const s=(auth.tf&&auth.tf.setup)||{};form=`<h2>Protect this account</h2><p class="muted" style="margin:6px 0 14px">The platform administrator account controls every business, so it needs a second step. Use an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password).</p>
+   <ol class="sm" style="margin:0 0 12px 18px;padding:0;display:grid;gap:4px"><li>Scan the picture, or type the key into your app.</li><li>Type the 6-digit code the app shows.</li></ol>
+   <div style="display:flex;justify-content:center;margin:8px 0"><div style="width:190px;height:190px;background:#fff;padding:6px;border-radius:8px" role="img" aria-label="QR code for your authenticator app">${s.qr||''}</div></div>
+   <p class="xs muted" style="text-align:center;margin:0 0 12px">Or type this key: <code style="user-select:all;word-break:break-all">${esc(s.secret||'')}</code></p>
+   <form id="lf" class="stack" novalidate>${field('6-digit code',`<input class="input" id="lg-c" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="letter-spacing:.15em;font-size:1.2em">`)}
+   ${auth.err?callout(esc(auth.err),'bad','alert'):''}<button class="btn pri" style="justify-content:center;padding:11px" type="submit">Turn on and sign in</button></form>`}
+  else if(auth.mode==='2fa-codes')form=`<h2>Save your recovery codes</h2><p class="muted" style="margin:6px 0 14px">Two-factor is on. If you lose your phone, each code below signs you in <b>once</b>. They are shown only now. Store them somewhere safe, such as a password manager.</p>
+   <pre id="rc" style="background:var(--soft,#f4f1ee);padding:14px;border-radius:10px;columns:2;margin:0 0 12px;font-size:1.05em;user-select:all">${(auth.recovery||[]).map(esc).join('\n')}</pre>
+   <div class="stack"><button type="button" class="btn" data-a="tf_copy">Copy codes</button><button type="button" class="btn pri" style="justify-content:center;padding:11px" data-a="tf_done">I have saved them, continue</button></div>`;
   else form=`<h2>Welcome back</h2><p class="muted" style="margin:6px 0 18px">Sign in to manage your salon.</p>
    <form id="lf" class="stack" novalidate>${field('Email',`<input class="input" id="lg-e" type="email" autocomplete="username" placeholder="you@salon.co.za">`)}
    ${field('Password',`<div class="row nw"><input class="input" id="lg-p" type="password" autocomplete="current-password" placeholder="Your password"><button type="button" class="btn" data-a="login_peek" aria-label="Show password">${ico('eye')}</button></div>`)}
@@ -28,12 +42,15 @@ function showLogin(mode){
     <div><h1>Everything the salon does, in one place.</h1><p>Bookings, clients, checkout, stock, payroll, accounting and client care. Secure, mobile-friendly and built for how salons really run.</p></div>
     <small>${ico('shield').replace('<svg','<svg width="14" height="14" style="vertical-align:-2px"')} Business and branch data are kept separate. Every change is logged.</small></div>
    <div class="login-form"><div class="login-card"><button type="button" class="btn ghost sm" data-a="land_back" style="margin:0 0 14px -8px">← Back to website</button>${form}
-    ${API.on?'':`<div class="divider"></div><div class="lbl" style="margin-bottom:6px">Preview with sample data</div><p class="xs muted" style="margin:0 0 8px">This is a demonstration with made-up clients, nothing is saved. Choose a role to look around.</p><div class="chips">${demo}</div>`}</div></div>`;
-  const f=$('#lf');f.addEventListener('submit',e=>{e.preventDefault();loginSubmit()});
-  const first=$('#lg-e');if(first)first.focus();
+    ${API.on?`<p class="xs muted" style="margin-top:16px">By signing in you agree to the <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> and <a href="/legal/privacy" target="_blank" rel="noopener">Privacy policy</a>.</p>`:`<div class="divider"></div><div class="lbl" style="margin-bottom:6px">Preview with sample data</div><p class="xs muted" style="margin:0 0 8px">This is a demonstration with made-up clients, nothing is saved. Choose a role to look around.</p><div class="chips">${demo}</div>`}</div></div>`;
+  const f=$('#lf');if(f)f.addEventListener('submit',e=>{e.preventDefault();loginSubmit()});
+  const first=$('#lg-e')||$('#lg-c');if(first)first.focus();
 }
 async function loginSubmit(){
   if(API.on){
+    if(auth.mode==='2fa'||auth.mode==='2fa-setup'){const c=($('#lg-c').value||'').trim();if(!c){auth.err='Enter the code.';return showLogin(auth.mode)}return tfFinish(auth.mode==='2fa'?'/api/auth/2fa':'/api/auth/2fa/enable',c)}
+    if(auth.mode==='2fa-reset'){const r=await apiFetch('POST','/api/auth/2fa/reset',{token:API.tfResetTok,password:$('#lg-p').value});if(!r.ok){auth.err=r.data.error;return showLogin('2fa-reset')}
+      history.replaceState(null,'',location.pathname);API.tfResetTok=null;auth.err='';auth.msg='Two-factor removed. Sign in again; you will set it up afresh.';return showLogin('in')}
     if(auth.mode==='reset'){const p=$('#lg-p').value,p2=$('#lg-p2').value;if(p!==p2){auth.err='The two passwords don\'t match.';return showLogin('reset')}
       const r=await apiFetch('POST','/api/auth/reset',{token:API.resetTok,password:p});if(!r.ok){auth.err=r.data.error;return showLogin('reset')}
       history.replaceState(null,'',location.pathname);auth.err='';auth.msg='Password updated. Sign in with your new password.';return showLogin('in')}

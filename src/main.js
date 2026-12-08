@@ -10,6 +10,7 @@ async function boot(){
     adminSkeleton();
     const rt=new URLSearchParams(location.search).get('reset');
     if(rt){API.resetTok=rt;return showLogin('reset')}
+    const tr=new URLSearchParams(location.search).get('tfreset');if(tr){API.tfResetTok=tr;return showLogin('2fa-reset')}
     if(await apiRestore())return;
     return showLanding();
   }

@@ -42,16 +42,23 @@ async function login(db,secret,email,password,meta={}){
     db.prepare('UPDATE users SET failed=? WHERE id=?').run(f,u.id);return {error:'bad',message:'Email or password is incorrect.',user:u}}
   if(!u.active)return {error:'disabled',message:'This account has been switched off. Contact your owner.',user:u};
   if(t.status==='suspended')return {error:'suspended',message:'This business account is suspended. Contact support.',user:u};
-  db.prepare('UPDATE users SET failed=0,locked_until=0,last_login=? WHERE id=?').run(Date.now(),u.id);
+  if(t.status==='lapsed'&&u.role!=='owner')return {error:'suspended',message:'This business\'s subscription has lapsed. Please ask your owner to renew it.',user:u};
+  db.prepare('UPDATE users SET failed=0,locked_until=0 WHERE id=?').run(u.id);
+  // second step (two-factor): the gate can hold the sign-in back; no session exists until it is passed
+  const held=meta.gate?await meta.gate(u):null;if(held)return {gate:held,user:u};
+  return startSession(db,secret,u,meta);
+}
+function startSession(db,secret,u,meta={}){
+  db.prepare('UPDATE users SET last_login=? WHERE id=?').run(Date.now(),u.id);
   const sid=rid('s_'),exp=Date.now()+SESSION_MS;
   db.prepare('INSERT INTO sessions(id,user_id,exp,ip,ua,created) VALUES(?,?,?,?,?,?)').run(sid,u.id,exp,meta.ip||'',(meta.ua||'').slice(0,200),Date.now());
   return {token:sign(secret,{sid,uid:u.id,tid:u.tenant_id,exp}),user:u};
 }
 function authenticate(db,secret,header){
-  const m=/^Bearer (.+)$/.exec(header||'');if(!m)return null;const p=unsign(secret,m[1]);if(!p)return null;
+  const m=/^Bearer (.+)$/.exec(header||'');if(!m)return null;const p=unsign(secret,m[1]);if(!p||!p.sid)return null;
   const s=db.prepare('SELECT revoked FROM sessions WHERE id=?').get(p.sid);if(!s||s.revoked)return null;
   const u=db.prepare('SELECT u.*,t.status AS tstatus,t.plan,t.name AS tname,t.flags FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=?').get(p.uid);
-  if(!u||!u.active||u.tstatus==='suspended')return null;
+  if(!u||!u.active||u.tstatus==='suspended'||(u.tstatus==='lapsed'&&u.role!=='owner'))return null;
   return {user:u,sid:p.sid};
 }
 const logout=(db,sid)=>db.prepare('UPDATE sessions SET revoked=1 WHERE id=?').run(sid);
@@ -68,4 +75,4 @@ async function useReset(db,tok,password){
   db.prepare('UPDATE users SET pw_hash=?,salt=?,failed=0,locked_until=0,must_change=0 WHERE id=?').run(hash,salt,r.user_id);
   db.prepare('UPDATE resets SET used=1 WHERE token_hash=?').run(h);revokeAll(db,r.user_id);return {ok:true,userId:r.user_id};
 }
-module.exports={hashPassword,verifyPassword,passwordProblem,createUser,login,authenticate,logout,revokeAll,createReset,useReset,sign,unsign};
+module.exports={startSession,hashPassword,verifyPassword,passwordProblem,createUser,login,authenticate,logout,revokeAll,createReset,useReset,sign,unsign};

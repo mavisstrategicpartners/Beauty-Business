@@ -31,7 +31,10 @@ test('trial: 14 days, then a 3-day grace, then suspended and signed out',async()
     r=x.app.jobs.billing(now+2*D);assert.equal(r.suspended,0);
     r=x.app.jobs.billing(now+4*D);assert.equal(r.suspended,1);
     assert.equal((await x.call('GET','/api/me',null,b.tok)).s,401,'signed out');
-    {const l=await x.call('POST','/api/auth/login',{email:b.email,password:b.pw});assert.ok(l.s>=400&&!l.j.token,'cannot sign in');}
+    {const l=await x.call('POST','/api/auth/login',{email:b.email,password:b.pw});assert.equal(l.s,200,'the owner can sign in to pay');
+      const st=await x.call('GET','/api/state',null,l.j.token);assert.equal(st.s,402,'but the business itself stays closed');assert.equal(st.j.lapsed,true);
+      assert.equal((await x.call('GET','/api/subscription',null,l.j.token)).s,200);
+      assert.equal((await x.call('GET','/api/users',null,l.j.token)).s,402);}
     // the booking page of a suspended business is gone, other businesses are unaffected
     const slug=x.app.db.prepare('SELECT slug FROM tenants WHERE id=?').get(b.id).slug;assert.equal((await x.call('GET','/api/public/'+slug+'/config')).s,404,'its booking page is gone');
     assert.equal((await x.call('GET','/api/public/ubuhle/config')).s,200);
@@ -111,3 +114,52 @@ test('PayFast subscription notification: signature, amount, duplicate and tenant
     // simulator is not available when a real platform merchant account is configured
     assert.equal((await x.call('POST','/api/platform/sim',{id:co.j.id})).s,404);
   }finally{await x.app.close();for(const k of ['MERCHANT_ID','MERCHANT_KEY','PASSPHRASE','SANDBOX'])delete process.env['PLATFORM_PAYFAST_'+k]}});
+
+test('a lapsed owner can pay and the business reopens; lapsed staff cannot sign in; an admin suspension stays fully closed',async()=>{
+  const x=await boot();try{
+    const adm=await x.login('platform@beautybusiness.example'),b=await newBiz(x,adm);
+    const D=864e5,now=Date.now();x.app.db.prepare('UPDATE subscriptions SET trial_ends=? WHERE tenant_id=?').run(now-1000,b.id);x.app.jobs.billing(now);x.app.jobs.billing(now+4*D);
+    assert.equal(x.app.db.prepare('SELECT status FROM tenants WHERE id=?').get(b.id).status,'lapsed');
+    const own=(await x.call('POST','/api/auth/login',{email:b.email,password:b.pw})).j.token;
+    const co=await x.call('POST','/api/subscription/checkout',{plan:'Growth'},own);assert.equal(co.s,200,JSON.stringify(co.j));
+    const id=/sc_[A-Za-z0-9]+/.exec(JSON.stringify(co.j))[0];assert.equal((await x.call('POST','/api/platform/sim',{id})).s,200);
+    assert.equal((await x.call('GET','/api/state',null,own)).s,200,'paid: open again');
+    // manual suspension by the platform admin blocks even the owner
+    assert.equal((await x.call('PATCH','/api/admin/tenants/'+b.id,{status:'suspended'},adm)).s,200);
+    assert.ok(!(await x.call('POST','/api/auth/login',{email:b.email,password:b.pw})).j.token);
+  }finally{await x.app.close()}});
+
+test('owner cancels from inside the app: access runs to the paid-until date, then the business lapses; staff cannot cancel',async()=>{
+  const x=await boot();try{
+    const adm=await x.login('platform@beautybusiness.example'),b=await newBiz(x,adm);
+    assert.equal((await x.call('POST','/api/subscription/cancel',{},b.tok)).s,400,'nothing paid yet');
+    const co=await x.call('POST','/api/subscription/checkout',{plan:'Starter'},b.tok);const id=/sc_[A-Za-z0-9]+/.exec(JSON.stringify(co.j))[0];await x.call('POST','/api/platform/sim',{id});
+    const staff=await x.login('busisiwe@ubuhle.example');assert.equal((await x.call('POST','/api/subscription/cancel',{},staff)).s,403);
+    const r=await x.call('POST','/api/subscription/cancel',{},b.tok);assert.equal(r.s,200,JSON.stringify(r.j));assert.ok(r.j.accessUntil>Date.now());
+    const me=(await x.call('GET','/api/me',null,b.tok)).j.subscription;assert.equal(me.status,'cancelled');assert.ok(me.paidUntil>Date.now());
+    assert.equal((await x.call('GET','/api/state',null,b.tok)).s,200,'still open until the end of the month');
+    assert.equal((await x.call('POST','/api/subscription/cancel',{},b.tok)).s,400,'already cancelled');
+    x.app.jobs.billing(Date.now()+40*864e5);assert.equal(x.app.db.prepare('SELECT status FROM tenants WHERE id=?').get(b.id).status,'lapsed');
+    assert.ok(x.app.db.prepare("SELECT 1 FROM sub_events WHERE tenant_id=? AND kind='cancelled'").get(b.id));
+  }finally{await x.app.close()}});
+
+test('every subscription payment gets a numbered receipt, or a tax invoice with 15% VAT once the platform has a VAT number',async()=>{
+  const x=await boot();try{
+    const adm=await x.login('platform@beautybusiness.example'),b=await newBiz(x,adm);
+    const pay=async(plan)=>{const co=await x.call('POST','/api/subscription/checkout',{plan},b.tok);const id=/sc_[A-Za-z0-9]+/.exec(JSON.stringify(co.j))[0];await x.call('POST','/api/platform/sim',{id});await x.call('POST','/api/platform/sim',{id})};
+    process.env.PLATFORM_COMPANY_NAME='Mavis Strategic Partners (Pty) Ltd';
+    await pay('Starter');let l=(await x.call('GET','/api/subscription/invoices',null,b.tok)).j;
+    assert.equal(l.invoices.length,1,'one document per payment, even if the notification repeats');assert.equal(l.invoices[0].kind,'receipt');assert.equal(l.invoices[0].vat,0);assert.match(l.invoices[0].no,/^BB-\d{4}-000001$/);
+    process.env.PLATFORM_VAT_NUMBER='4123456789';
+    try{await pay('Growth');l=(await x.call('GET','/api/subscription/invoices',null,b.tok)).j;
+      const t=l.invoices[0];assert.equal(t.kind,'tax_invoice');assert.equal(t.gross,1490);assert.equal(t.vat,194.35);assert.equal(t.net,1295.65);assert.match(t.no,/-000002$/,'numbers run in sequence');
+      const doc=(await x.call('GET','/api/subscription/invoices/'+t.id,null,b.tok)).j.html;assert.match(doc,/Tax invoice/);assert.match(doc,/VAT no\. 4123456789/);assert.match(doc,/Mavis Strategic Partners/);
+    }finally{delete process.env.PLATFORM_VAT_NUMBER;delete process.env.PLATFORM_COMPANY_NAME}
+    // buyer details, escaping, and isolation between businesses
+    assert.equal((await x.call('PUT','/api/subscription/billing',{name:'<b>Olive</b> Salon',address:'1 Main Rd',vatNo:'bad!!',email:''},b.tok)).s,400);
+    assert.equal((await x.call('PUT','/api/subscription/billing',{name:'<b>Olive</b> Salon',address:'1 Main Rd',vatNo:'9988776655',email:'acc@olive.example'},b.tok)).s,200);
+    await pay('Pro');l=(await x.call('GET','/api/subscription/invoices',null,b.tok)).j;
+    const doc=(await x.call('GET','/api/subscription/invoices/'+l.invoices[0].id,null,b.tok)).j.html;assert.ok(!doc.includes('<b>Olive</b>')&&doc.includes('&lt;b&gt;Olive&lt;/b&gt;'),'escaped');assert.match(doc,/VAT no\. 9988776655/);
+    const other=await newBiz(x,adm);assert.equal((await x.call('GET','/api/subscription/invoices/'+l.invoices[0].id,null,other.tok)).s,404,'another business cannot open it');
+    assert.equal((await x.call('GET','/api/admin/invoices',null,adm)).j.invoices.length,3);assert.equal((await x.call('GET','/api/admin/invoices',null,b.tok)).s,403);
+  }finally{await x.app.close()}});

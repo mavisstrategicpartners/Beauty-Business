@@ -48,7 +48,7 @@ function showLanding(){
     <li>Clients can book online, and the calendar prevents double-booking</li><li>Responsive on desktop, tablet and mobile</li><li>Secure sign-in, password recovery and role-based access permissions</li><li>Business and branch data isolation</li><li>Audit trails, backups, restore testing and data export</li></ul></div>
    <div class="lp-actions"><button class="btn pri lp-big" data-a="land_login">Login</button></div></section>
   </main>
-  <footer class="lp-foot"><div class="lp-w"><b>BeautyBusiness Dashboard</b> · Salon management in one system</div></footer>`;
+  <footer class="lp-foot"><div class="lp-w"><b>BeautyBusiness Dashboard</b> · Salon management in one system · <a href="/legal/terms">Terms</a> · <a href="/legal/privacy">Privacy</a> · <a href="/legal/refunds">Refunds</a></div></footer>`;
   L.scrollTop=0;
 }
 ACT.land_go=el=>{const t=document.getElementById(el.dataset.t);if(t){t.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});if(el.dataset.t==='lp-main')t.focus({preventScroll:true})}};
