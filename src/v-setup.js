@@ -103,6 +103,37 @@ ACT.onl_txt=el=>{S.settings.online={...onl(),text:el.value.slice(0,300)};toast('
 ACT.onl_all=el=>{S.settings.online={...onl(),svcIds:el.checked?null:S.services.filter(s=>s.active!==false&&!s.addon).map(s=>s.id)};log('Online services',el.checked?'all':'custom');renderMain()};
 ACT.onl_svc=el=>{const o=onl(),cur=new Set(o.svcIds||[]);el.checked?cur.add(el.dataset.id):cur.delete(el.dataset.id);if(!cur.size){toast('Keep at least one service online','bad');return renderMain()}S.settings.online={...o,svcIds:[...cur]};toast('Saved')};
 
+/* ============ WhatsApp: shared BeautyBusiness number, or the salon's own number ============ */
+const WAS={cfg:undefined};
+function waCard(){
+  if(!API.on||!['owner','manager'].includes(ui.role))return '';
+  if(WAS.cfg===undefined){WAS.cfg=null;apiFetch('GET','/api/whatsapp/config').then(r=>{WAS.cfg=r.ok?r.data:{error:true};if(ui.view==='setup')renderMain()})}
+  const c=WAS.cfg,ed=ui.role==='owner';
+  if(!c)return `<div style="margin-bottom:14px">${card('WhatsApp','<p class="sm muted">Loading…</p>')}</div>`;
+  if(c.error)return '';
+  const own=c.mode==='own',st=c.status;
+  return `<div style="margin-bottom:14px">${card('WhatsApp messages to your clients',`<div class="stack">
+   <div class="row">${own?(st==='connected'?pill('Sending from your own number'+(c.display?': '+esc(c.display):''),'good'):pill('Your WhatsApp connection needs attention','bad')):pill(c.platformReady?'Sending from the shared BeautyBusiness number':'WhatsApp is not connected yet','warn')}${own&&st==='connected'&&c.verifiedName?`<span class="xs muted">${esc(c.verifiedName)}${c.nameStatus?' · name '+esc(String(c.nameStatus).toLowerCase().replace(/_/g,' ')):''}${c.quality?' · quality '+esc(String(c.quality).toLowerCase()):''}</span>`:''}</div>
+   ${own&&st!=='connected'?`<div class="callout bad" style="margin:0">${ico('info')}<div class="sm"><b>Messages are not being sent.</b> ${esc(c.lastError||'')} Paste a fresh access token below and test the connection again. Messages will <b>not</b> go out from any other number meanwhile; failed ones appear in your message log.</div></div>`:''}
+   <p class="sm muted" style="margin:0">Reminders, confirmations, birthday and aftercare messages go out from <b>your own verified WhatsApp Business number</b>: your clients see your salon, Meta bills you directly, and it does not use your plan's message allowance. Messages are only sent to clients who gave WhatsApp consent, are never sent twice, and any that fail are kept in your message log.${c.platformReady?' Until you connect your number, BeautyBusiness\'s shared number is used.':''}</p>
+   ${ed?`<div class="row">${own?`${c.platformReady?'<button class="btn" data-a="wa_mode" data-m="platform">Use the shared number</button>':''}`:`<button class="btn pri" data-a="wa_mode" data-m="own"${st==='connected'?'':' disabled'}>Use my own number</button>`}</div>
+   <details${st==='connected'||c.hasToken?' open':''}><summary class="sm"><b>Connect your own WhatsApp Business number</b> ${st==='connected'?pill('Connection tested','good'):st==='failed'?pill('Test failed','bad'):c.hasToken?pill('Not tested yet','warn'):''}</summary>
+   <ol class="sm" style="margin:10px 0 12px 18px;padding:0;display:grid;gap:6px"><li>In Meta Business Suite create and verify your business, then add a number to the <b>WhatsApp Business Platform</b> (Cloud API). The number can't be in the normal WhatsApp app.</li>
+   <li>Create a message template (category <b>Utility</b>) named <span class="mono">${esc(c.template)}</span> with exactly this text, then wait for Meta to approve it:<br><span class="mono" style="user-select:all">${esc(c.templateText)}</span></li>
+   <li>Copy the <b>Phone number ID</b>, a permanent <b>access token</b> (create a System User token) and your Meta app's <b>App secret</b>, and paste them below.</li>
+   <li>In your Meta app → WhatsApp → Configuration, set the <b>Callback URL</b> and <b>Verify token</b> below, and subscribe to <b>messages</b>. Replies from clients then arrive in your inbox.</li></ol>
+   <div class="fgrid">${field('Phone number ID',`<input class="input" id="wa-ph" inputmode="numeric" autocomplete="off" value="${esc(c.phoneId||'')}" placeholder="e.g. 109876543210">`)}${field('Access token',`<input class="input" id="wa-tk" type="password" autocomplete="off" placeholder="${c.hasToken?'Saved. Leave blank to keep':'Paste the token'}">`)}${field('App secret',`<input class="input" id="wa-sc" type="password" autocomplete="off" placeholder="${c.hasSecret?'Saved. Leave blank to keep':'From your Meta app settings'}">`)}${field('Template name',`<input class="input" id="wa-tp" autocomplete="off" value="${esc(c.template)}">`)}${field('Template language',`<input class="input" id="wa-lg" autocomplete="off" value="${esc(c.lang)}" placeholder="en">`)}</div>
+   <div class="row" style="margin-top:10px"><button class="btn pri" data-a="wa_save">Save</button><button class="btn" data-a="wa_test"${c.hasToken?'':' disabled'}>Test connection</button>${c.hasToken?'<button class="btn" data-a="wa_clear">Remove</button>':''}</div>
+   ${c.lastError&&st!=='connected'?`<div class="callout bad" style="margin:10px 0 0">${ico('info')}<div class="sm">${esc(c.lastError)}</div></div>`:''}
+   <div class="stack" style="margin-top:12px"><div class="kv"><span class="muted">Callback URL</span><span class="mono sm" style="user-select:all;word-break:break-all">${esc(c.webhookUrl||'Set BB_PUBLIC_URL and your booking address first')}</span></div><div class="kv"><span class="muted">Verify token</span><span class="mono sm" style="user-select:all">${esc(c.verifyToken)}</span></div></div></details>`:''}
+   </div>`)}</div>`;
+}
+const waBody=()=>{const g=id=>($('#'+id)||{}).value||'';return {phoneId:g('wa-ph').trim(),token:g('wa-tk').trim()||'__keep__',appSecret:g('wa-sc').trim()||'__keep__',template:g('wa-tp').trim(),lang:g('wa-lg').trim()}};
+ACT.wa_save=async()=>{const r=await apiFetch('PUT','/api/whatsapp/config',waBody());if(!r.ok)return toast(r.data.error||'Could not save','bad');WAS.cfg=r.data;toast('Saved. Now test the connection.');renderMain()};
+ACT.wa_test=async()=>{const r=await apiFetch('POST','/api/whatsapp/test',{});if(r.ok){WAS.cfg=r.data.config;toast('Connected to '+(r.data.display||'WhatsApp'))}else{toast(r.data.error||'Test failed','bad');WAS.cfg=undefined}renderMain()};
+ACT.wa_mode=async el=>{const r=await apiFetch('POST','/api/whatsapp/mode',{mode:el.dataset.m});if(!r.ok)return toast(r.data.error||'Could not change','bad');WAS.cfg=r.data;toast(el.dataset.m==='own'?'WhatsApp now sends from your own number':'WhatsApp now sends from the shared number');renderMain()};
+ACT.wa_clear=async()=>{if(!confirm('Remove your WhatsApp details? Messages will use the shared number.'))return;const r=await apiFetch('DELETE','/api/whatsapp/config');if(r.ok){WAS.cfg=r.data;toast('Removed');renderMain()}};
+
 /* ============ PayFast settings (owner) and booking-page address ============ */
 const PFS={cfg:undefined,busy:false};
 function pfCard(){

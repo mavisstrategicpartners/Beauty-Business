@@ -12,7 +12,7 @@ const CORE=`
   CREATE TABLE IF NOT EXISTS seq(tenant_id TEXT NOT NULL,key TEXT NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(tenant_id,key));
   CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id TEXT NOT NULL,ts INTEGER NOT NULL,user_id TEXT,who TEXT,role TEXT,action TEXT NOT NULL,detail TEXT,prev_hash TEXT NOT NULL,hash TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS audit_t ON audit(tenant_id,seq);
-  CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,channel TEXT NOT NULL,to_addr TEXT NOT NULL,body TEXT NOT NULL,idem TEXT NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,err TEXT,provider_id TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL,UNIQUE(tenant_id,idem));
+  CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,channel TEXT NOT NULL,to_addr TEXT NOT NULL,body TEXT NOT NULL,idem TEXT NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,err TEXT,provider_id TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL,via TEXT,UNIQUE(tenant_id,idem));
   CREATE TABLE IF NOT EXISTS backups(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,ts INTEGER NOT NULL,label TEXT,bytes INTEGER NOT NULL,sha TEXT NOT NULL,data BLOB NOT NULL);
   CREATE TABLE IF NOT EXISTS tenant_cfg(tenant_id TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tenant_id,key));
   CREATE TABLE IF NOT EXISTS client_otps(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,phone TEXT NOT NULL,hash TEXT NOT NULL,exp INTEGER NOT NULL,tries INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL);
@@ -37,7 +37,7 @@ function open(target,opts={}){
   if(isPg(target)){
     const db=require('./pgsync').connect(target,{schema:opts.schema,ssl:opts.ssl});
     const run=(sqls)=>{for(const x of sqls)db.exec(forPg(x))};
-    db.tx(()=>{run(statements());for(const x of Schema.PG_ONLY)db.exec(x)});
+    db.tx(()=>{run(statements());db.exec('ALTER TABLE outbox ADD COLUMN IF NOT EXISTS via TEXT');for(const x of Schema.PG_ONLY)db.exec(x)});
     /* Supabase publishes tables of its public schema through a web API that anyone holding the (public) anon key can call.
        Switching row-level security on for every table, with no policies, makes that API see nothing. The server connects as
        the database owner, which is not affected. Automatic for Supabase addresses; BB_PG_RLS=1 forces it, =0 disables it. */
@@ -59,6 +59,7 @@ function open(target,opts={}){
   const has=(t,c)=>db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name=?`).get(c);
   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='tenants'").get()&&!has('tenants','slug'))db.exec('ALTER TABLE tenants ADD COLUMN slug TEXT');
   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='payments'").get()&&has('payments','desc')&&!has('payments','descr'))db.exec('ALTER TABLE payments RENAME COLUMN "desc" TO descr');
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='outbox'").get()&&!has('outbox','via'))db.exec('ALTER TABLE outbox ADD COLUMN via TEXT');   // messages sent from a salon's own WhatsApp number
   for(const x of statements())db.exec(x);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS tenants_slug ON tenants(slug) WHERE slug IS NOT NULL');
   return db;

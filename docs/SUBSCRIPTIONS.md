@@ -40,6 +40,12 @@ Do **not** set the older `PAYFAST_*` variables on a multi-business host: they wo
 ## Not tested against the real thing
 Everything above is tested with the built-in simulator and with signed test notifications. It has **not** been run against PayFast's sandbox or live system. Do a sandbox subscription end to end before charging anyone.
 
+## WhatsApp: each salon's own number (as in the development plan)
+The development plan has each salon provide its own authorised, verified WhatsApp access. Under Settings → Integrations → WhatsApp:
+- **Own number (the standard):** the salon connects its own WhatsApp Business Platform number. It enters its Phone number ID, access token, App secret, template name and language, presses *Test connection*, then *Use my own number*. Its messages then leave from its own number with its own approved template (text: `Message from {{1}}: {{2}}  Reply STOP to stop.`), Meta bills the salon directly, and they do **not** use the plan allowance. If its connection later fails (for example the token expires), the connection is marked "needs attention", you see it in Platform administration → Businesses, and messages fail visibly; they never silently switch to another number. Replies reach the salon through its own webhook (`/api/webhooks/whatsapp/<booking-address>`, with the verify token shown in the app, signed with the salon's own app secret).
+- **Shared platform number (optional, like Fresha):** only if YOU set the WHATSAPP_* values in Render. A salon that has not connected its own number then sends from yours and counts toward its plan allowance. If you do not set them, a salon that has not connected shows "WhatsApp is not connected yet".
+- **Chat button (like Booksy):** on every client card, a WhatsApp button opens a ready-typed chat so staff can message by hand from their own phone or WhatsApp Web. Nothing is sent automatically.
+
 ## WhatsApp, email and SMS (platform sender)
 All businesses send through ONE WhatsApp Business sender that you own. Messages read "Message from <salon name>: ...". Client replies (1 = confirm, 2 = change, NO = cancel) are routed to the business that messaged that number last.
 1. Create a Meta business account, verify the business, add a WhatsApp Business phone number (Meta's WhatsApp Manager).

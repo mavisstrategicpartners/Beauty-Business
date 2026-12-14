@@ -29,7 +29,7 @@ const {chromium}=require('playwright');const {createApp}=require('../server/serv
  await o.evaluate(()=>{ui.tab.su='sub';go('setup')});await o.waitForSelector('text=Choose Starter');assert.equal(await o.locator('[data-a="sub_cancel"]').count(),0,'no cancel while on trial');
  await o.click('[data-a="sub_buy"][data-p="Starter"]');await o.waitForURL(/\/pay\/sub\/sc_/);await o.click('#ok');await o.waitForURL(/subscribed=1/);
  await o.waitForFunction(()=>typeof API!=='undefined'&&API.on&&document.body.classList.contains('locked')===false,null,{timeout:8000});
- await o.waitForSelector('text=Good morning');await o.evaluate(()=>{delete ADM.c.sub;ui.tab.su='sub';go('setup');renderMain()});await o.waitForSelector('[data-a="sub_cancel"]',{timeout:6000}).catch(async e=>{console.log((await o.innerText('#main')).slice(0,900));throw e});
+ await o.waitForFunction(()=>{const m=document.querySelector('#main');return m&&m.innerText.length>40});await o.evaluate(()=>{delete ADM.c.sub;ui.tab.su='sub';go('setup');renderMain()});await o.waitForSelector('[data-a="sub_cancel"]',{timeout:6000}).catch(async e=>{console.log((await o.innerText('#main')).slice(0,900));throw e});
  await o.click('[data-a="sub_cancel"]');await o.waitForSelector('text=Cancel your subscription?');await o.click('[data-a="sub_cancel_ok"]');await o.waitForSelector('text=Your subscription is cancelled');ok('owner cancels inside the app and sees the end date');
  assert.equal(app.db.prepare('SELECT status FROM subscriptions WHERE tenant_id=?').get(c.id).status,'cancelled');
  app.jobs.billing(Date.now()+40*864e5);

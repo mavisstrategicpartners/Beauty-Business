@@ -177,7 +177,7 @@ function createApp(opts={}){
   const routes=[];const R=(m,p,f,o={})=>routes.push({m,re:new RegExp('^'+p.replace(/:(\w+)/g,'(?<$1>[^/]+)')+'$'),f,o});
   const need=(roles)=>(u)=>{if(!roles.includes(u.role))throw fail(403,'Your role does not allow this.')};
   const TF=require('./twofactor')({db,cfg,fail,Auth,Audit,Mon,INT});
-  Sub=require('./subscription')({db,cfg,fail,Audit,INT,Mon,Auth});Sub.register(R,need);INT.configure(db,{simulate:!!(cfg.dev||cfg.demo),quota:Sub.msgQuota,used:Sub.msgsUsed});
+  Sub=require('./subscription')({db,cfg,fail,Audit,INT,Mon,Auth});Sub.register(R,need);const WA=require('./whatsapp')({db,cfg,Mon});INT.configure(db,{simulate:!!(cfg.dev||cfg.demo),quota:Sub.msgQuota,used:Sub.msgsUsed,waOwn:WA.creds,waFail:WA.fail});
 
 
   /* ---------- PayFast ---------- */
@@ -294,6 +294,22 @@ function createApp(opts={}){
   const keyOk=(c)=>{const a=Buffer.from(String(c.req.headers['x-webhook-key']||'')),b=Buffer.from(String(cfg.webhookKey));return a.length===b.length&&require('node:crypto').timingSafeEqual(a,b)};
   // client replies from the SMS/WhatsApp provider: "1" confirms, "2" asks to reschedule, "NO" cancels (see server/twoway.js)
   R('POST','/api/webhooks/inbound',async(c)=>{if(!keyOk(c))throw fail(401,'Bad webhook key');return Twoway.handle(db,c.body||{})},{pub:true});
+  // A business connects its own WhatsApp Business number (owner only)
+  R('GET','/api/whatsapp/config',async(c)=>{need(['owner','manager'])(c.user);return WA.publicConfig(c.user.tenant_id,c.origin)});
+  R('PUT','/api/whatsapp/config',async(c)=>{need(['owner'])(c.user);const r=WA.save(c.user.tenant_id,c.body||{});if(r.error)throw fail(400,r.error);Audit.append(db,c.user.tenant_id,{...who(c.user),action:'WhatsApp details saved'});return WA.publicConfig(c.user.tenant_id,c.origin)});
+  R('POST','/api/whatsapp/test',async(c)=>{need(['owner'])(c.user);const r=await WA.test(c.user.tenant_id);Audit.append(db,c.user.tenant_id,{...who(c.user),action:'WhatsApp connection tested',detail:r.ok?'connected':'failed'});if(!r.ok)throw fail(400,r.error);return {...r,config:WA.publicConfig(c.user.tenant_id,c.origin)}});
+  R('POST','/api/whatsapp/mode',async(c)=>{need(['owner'])(c.user);const r=WA.setMode(c.user.tenant_id,c.body.mode);if(r.error)throw fail(400,r.error);Audit.append(db,c.user.tenant_id,{...who(c.user),action:'WhatsApp sender changed',detail:c.body.mode==='own'?'own number':'shared number'});return WA.publicConfig(c.user.tenant_id,c.origin)});
+  R('DELETE','/api/whatsapp/config',async(c)=>{need(['owner'])(c.user);WA.clear(c.user.tenant_id);Audit.append(db,c.user.tenant_id,{...who(c.user),action:'WhatsApp details removed'});return WA.publicConfig(c.user.tenant_id,c.origin)});
+  /* WhatsApp Cloud API webhook for a business with its OWN number: signed with that business's Meta app secret, replies go straight to that business */
+  R('POST','/api/webhooks/whatsapp/:slug',async(c)=>{
+    const t=WA.tenantBySlug(c.params.slug);const secret=t&&WA.webhookSecret(t.id);const sig=String(c.req.headers['x-hub-signature-256']||'');
+    const want='sha256='+crypto.createHmac('sha256',secret||'x').update(c.body.__raw||'').digest('hex');
+    if(!t||!secret||sig.length!==want.length||!crypto.timingSafeEqual(Buffer.from(sig),Buffer.from(want)))throw fail(401,'Bad signature');
+    for(const en of c.body.entry||[])for(const ch of en.changes||[]){const v=ch.value||{};
+      for(const st of v.statuses||[]){if(['delivered','read','failed'].includes(st.status)){const m=db.prepare('SELECT tenant_id FROM outbox WHERE provider_id=?').get(st.id);if(m&&m.tenant_id===t.id)INT.receipt(db,st.id,st.status)}}
+      for(const m of v.messages||[]){if(m.type!=='text'||!m.text)continue;
+        try{await Twoway.handle(db,{slug:t.slug,from:'+'+m.from,text:m.text.body,id:m.id,channel:'whatsapp'})}catch(e){Mon.log(db,'warn','wa_inbound_failed',e.message,t.id)}}}
+    return {ok:true}},{pub:true});
   /* WhatsApp Cloud API webhook (Meta): delivery receipts and client replies. The signature is checked with the app secret. */
   R('POST','/api/webhooks/whatsapp',async(c)=>{
     const secret=process.env.WHATSAPP_APP_SECRET||'';const sig=String(c.req.headers['x-hub-signature-256']||'');
@@ -309,7 +325,6 @@ function createApp(opts={}){
         try{await Twoway.handle(db,{slug:t.slug,from:'+'+m.from,text:m.text.body,id:m.id,channel:'whatsapp'})}catch(e){Mon.log(db,'warn','wa_inbound_failed',e.message,hit.tenant_id)}}}
     return {ok:true}},{pub:true});
   R('POST','/api/webhooks/receipt',async(c)=>{if(!keyOk(c))throw fail(401,'Bad webhook key');const r=INT.receipt(db,c.body.providerId,c.body.status);if(r.error)throw fail(400,r.error);return r},{pub:true});
-  R('POST','/api/payments/charge',async(c)=>{need(['owner','manager','reception','finance'])(c.user);const a=+c.body.amount;if(!(a>0)||!c.body.ref)throw fail(400,'Amount and reference are required');return INT.charge(c.user.tenant_id+':'+c.body.ref,a)});
   R('POST','/api/bank/import',async(c)=>{need(['owner','finance'])(c.user);Sub.need(c.user.tenant_id,'accounting');const p=INT.parseBankCsv(String(c.body.csv||'').slice(0,2e6));if(p.detected.error)throw fail(400,p.detected.error);
     const seen=new Map();const lines=p.lines.map(l=>{const base=c.user.tenant_id+l.date+l.desc+l.amt,n=(seen.get(base)||0)+1;seen.set(base,n);   // two identical lines on one day are two real transactions: number them
       return {...l,id:'BK'+crypto.createHash('sha1').update(base+(n>1?'#'+n:'')).digest('hex').slice(0,10)}});
@@ -349,6 +364,7 @@ function createApp(opts={}){
     const PRICE={Starter:590,Growth:1490,Pro:2490,Internal:0};
     const ts=db.prepare("SELECT * FROM tenants WHERE id!='platform' ORDER BY created").all().map(t=>({id:t.id,name:t.name,plan:t.plan,status:t.status,flags:JSON.parse(t.flags),created:t.created,sub:(Sub.row(t.id)||{}).status||'legacy',mrr:(t.status==='active'&&['active','legacy'].includes((Sub.row(t.id)||{}).status||'legacy'))?(Plans.of(t.plan).price||0):0,
       users:db.prepare('SELECT COUNT(*) c FROM users WHERE tenant_id=? AND active=1').get(t.id).c,lastLogin:db.prepare('SELECT MAX(last_login) m FROM users WHERE tenant_id=?').get(t.id).m,
+      wa:WA.status(t.id),waFailed:db.prepare("SELECT COUNT(*) c FROM outbox WHERE tenant_id=? AND channel='whatsapp' AND status='dead' AND updated>=?").get(t.id,Date.now()-7*864e5).c,
       auditOk:Audit.verify(db,t.id).ok,bytes:db.prepare('SELECT COALESCE(SUM(LENGTH(json)),0) b FROM state WHERE tenant_id=?').get(t.id).b,
       lastBackup:db.prepare('SELECT MAX(ts) m FROM backups WHERE tenant_id=?').get(t.id).m}));
     return {tenants:ts,mrr:ts.reduce((s,t)=>s+t.mrr,0),outbox:Object.fromEntries(db.prepare('SELECT status,COUNT(*) c FROM outbox GROUP BY status').all().map(r=>[r.status,r.c])),
@@ -388,6 +404,8 @@ function createApp(opts={}){
   }
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://x');
+    {const wm=/^\/api\/webhooks\/whatsapp\/([a-z0-9-]{1,60})$/.exec(url.pathname);if(wm&&req.method==='GET'){const t=WA.tenantBySlug(wm[1]),tok=t?WA.verifyToken(t.id):'',ok=t&&url.searchParams.get('hub.mode')==='subscribe'&&url.searchParams.get('hub.verify_token')===tok;
+      res.writeHead(ok?200:403,{'Content-Type':'text/plain',...SEC});return res.end(ok?String(url.searchParams.get('hub.challenge')||'').slice(0,200):'forbidden')}}
     if(url.pathname==='/api/webhooks/whatsapp'&&req.method==='GET'){   // Meta's one-time subscription check
       const tok=process.env.WHATSAPP_VERIFY_TOKEN||'',ok=tok&&url.searchParams.get('hub.mode')==='subscribe'&&url.searchParams.get('hub.verify_token')===tok;
       res.writeHead(ok?200:403,{'Content-Type':'text/plain',...SEC});return res.end(ok?String(url.searchParams.get('hub.challenge')||'').slice(0,200):'forbidden')}

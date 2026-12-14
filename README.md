@@ -41,7 +41,7 @@ The same app runs entirely in the browser with made-up sample data; the sign-in 
 
 Real: sign-in (scrypt password hashing, signed sessions, lock-out, reset links), role and branch permissions enforced on the server, per-business data isolation, PostgreSQL (or SQLite) storage in relational tables with database-level rules, multi-user sync, gap-free invoice numbering, server-side re-checking of the books (balanced journals, immutable posted journals and invoices, no double-booking, no negative stock, PAYE matches the SARS tables), tamper-evident audit log, backups with restore and a full data export, admin console.
 
-Card payments use **PayFast** (see below). Still simulated (clearly marked in the admin console): **WhatsApp, email, SMS and the live bank feed** (statement CSV import is real and reads the common South African bank layouts). Each is an adapter in `server/integrations.js` that behaves like a provider (idempotent sends, retries with back-off, delivery receipts, declines, dead-lettering). To go live, replace the body of that adapter's `send()` (or `charge()`) with the provider's API call; the queue, retries, duplicate prevention and monitoring stay as they are. You need the provider accounts first (a verified WhatsApp Business account and approved templates, SMTP or an email API key, an SMS account, a payment-provider merchant account).
+Card payments use **PayFast** (see below). **WhatsApp** (each business connects its own verified Meta number), **email** (Resend) and **SMS** (BulkSMS) have real adapters, untested against the live providers until accounts exist. Still simulated in demo mode: **the live bank feed** (statement CSV import is real and reads the common South African bank layouts). Each is an adapter in `server/integrations.js` that behaves like a provider (idempotent sends, retries with back-off, delivery receipts, declines, dead-lettering). To go live, replace the body of that adapter's `send()` (or `charge()`) with the provider's API call; the queue, retries, duplicate prevention and monitoring stay as they are. You need the provider accounts first (a verified WhatsApp Business account and approved templates, SMTP or an email API key, an SMS account, a payment-provider merchant account).
 
 ## Tax and payroll
 
@@ -99,6 +99,6 @@ Rebuild the front end after editing `src/`: `npm run build` (needs Python 3), th
 
 ## Known limits (see CHECKLIST.md for the full list)
 
-* WhatsApp, email, SMS and the live bank feed are simulated until provider accounts exist. PayFast needs your merchant details (one merchant account per server).
+* WhatsApp, email and SMS are simulated in demo mode only; on a live platform an unconnected channel fails visibly. The live bank feed is not built. PayFast needs your merchant details (one merchant account per server).
 * The server holds one business's records in memory per request; very large histories or many businesses on one server need incremental loading (see docs/LOAD-AND-SECURITY.md).
 * Automated accessibility scanning found no violations, but a manual screen-reader pass (NVDA/VoiceOver) and real-user testing are still needed.

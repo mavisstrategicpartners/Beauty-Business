@@ -94,3 +94,82 @@ test('SMS (BulkSMS): basic auth, +27 number, accents kept, retries and permanent
     r=await INT.deliver(x.app.db,INT.enqueue(x.app.db,'t1',{channel:'sms',to:'0821234567',body:'hi',idem:'s3'}).message.id);assert.equal(r.status,'dead');
     r=await INT.deliver(x.app.db,INT.enqueue(x.app.db,'t1',{channel:'sms',to:'12',body:'hi',idem:'s4'}).message.id);assert.equal(r.status,'dead','invalid numbers never sent');
   }finally{global.fetch=realFetch;delete process.env.SMS_TOKEN_ID;delete process.env.SMS_TOKEN_SECRET;delete process.env.SMS_SENDER;await x.app.close()}});
+
+test('own WhatsApp number per business: validated, must pass a connection test, then messages leave from it, uncounted, with no silent fallback',async()=>{
+  const x=await boot();process.env.WHATSAPP_TOKEN='platform-tok';process.env.WHATSAPP_PHONE_ID='111';
+  try{
+    const adm=await x.login('platform@beautybusiness.example'),b=await biz(x,adm,'Starter'),other=await biz(x,adm,'Starter');
+    const cfg=await x.call('GET','/api/whatsapp/config',undefined,b.tok);assert.equal(cfg.j.mode,'platform');assert.equal(cfg.j.platformReady,true);assert.match(cfg.j.webhookUrl,/\/api\/webhooks\/whatsapp\/[a-z0-9-]+$/);assert.ok(cfg.j.verifyToken);
+    const good={phoneId:'109876543210',token:'EAAB'+'x'.repeat(60),appSecret:'a'.repeat(32),template:'salon_msg',lang:'en'};
+    assert.equal((await x.call('PUT','/api/whatsapp/config',{...good,phoneId:'0821234567x'},b.tok)).s,400,'not a phone number');
+    assert.equal((await x.call('PUT','/api/whatsapp/config',{...good,token:'short'},b.tok)).s,400);
+    assert.equal((await x.call('PUT','/api/whatsapp/config',{...good,template:'Bad Name!'},b.tok)).s,400);
+    const staff=x.app.db.prepare("SELECT email FROM users WHERE tenant_id=? AND role<>'owner' LIMIT 1").get(b.id);
+    const saved=await x.call('PUT','/api/whatsapp/config',good,b.tok);assert.equal(saved.s,200,saved.txt);assert.ok(!saved.txt.includes(good.token)&&!saved.txt.includes(good.appSecret),'secrets are never sent back');
+    assert.equal(saved.j.hasToken,true);assert.equal(saved.j.status,'untested');
+    const raw=x.app.db.prepare("SELECT value FROM tenant_cfg WHERE tenant_id=? AND key='wa_token'").get(b.id).value;assert.ok(!raw.includes('EAAB'),'token stored sealed');
+    assert.equal((await x.call('POST','/api/whatsapp/mode',{mode:'own'},b.tok)).s,400,'cannot switch on before a successful test');
+    mockFetch((u,i)=>resp(401,{error:{message:'Invalid OAuth access token'}}));
+    const bad=await x.call('POST','/api/whatsapp/test',{},b.tok);assert.equal(bad.s,400);assert.match(bad.j.error,/Invalid OAuth/);
+    let seen;mockFetch((u,i)=>{seen={u,i};return resp(200,{display_phone_number:'+27 82 123 4567',verified_name:'Olive Salon'})});
+    const ok=await x.call('POST','/api/whatsapp/test',{},b.tok);assert.equal(ok.s,200);assert.equal(ok.j.display,'+27 82 123 4567');assert.match(seen.u,/109876543210/);assert.equal(seen.i.headers.authorization,'Bearer '+good.token);
+    assert.equal((await x.call('POST','/api/whatsapp/mode',{mode:'own'},b.tok)).j.mode,'own');
+    // messages now leave from the business's own number and template
+    mockFetch((u,i)=>{seen={u,i,b:JSON.parse(i.body)};return resp(200,{messages:[{id:'wamid.OWN1'}]})});
+    const q=INT.enqueue(x.app.db,b.id,{channel:'whatsapp',to:'0821234567',body:'See you tomorrow',idem:'own1'});assert.equal(q.message.via,'own');
+    const m=await INT.deliver(x.app.db,q.message.id);assert.equal(m.status,'sent');assert.match(seen.u,/\/109876543210\/messages$/);assert.equal(seen.i.headers.authorization,'Bearer '+good.token);assert.equal(seen.b.template.name,'salon_msg');
+    // not counted against the plan allowance; the other business's shared-number messages still are
+    assert.equal(x.app.db.prepare("SELECT COUNT(*) c FROM outbox WHERE tenant_id=? AND via IS NULL").get(b.id).c,0);
+    const pq=INT.enqueue(x.app.db,other.id,{channel:'whatsapp',to:'0821234567',body:'hi',idem:'sh1'});assert.equal(pq.message.via,null);
+    assert.equal((await x.call('GET','/api/subscription',undefined,b.tok)).j.usage.msgs,0);assert.equal((await x.call('GET','/api/subscription',undefined,other.tok)).j.usage.msgs,1);
+    // a failure on their own number does NOT silently fall back to the shared number
+    mockFetch(()=>resp(400,{error:{message:'Recipient not on WhatsApp'}}));
+    const f=await INT.deliver(x.app.db,INT.enqueue(x.app.db,b.id,{channel:'whatsapp',to:'0821234567',body:'x',idem:'own2'}).message.id);assert.equal(f.status,'dead');
+    // changing the details means testing again; only the owner can touch any of it
+    await x.call('PUT','/api/whatsapp/config',{...good,token:'__keep__',appSecret:'__keep__',template:'other_name'},b.tok);
+    assert.equal((await x.call('GET','/api/whatsapp/config',undefined,b.tok)).j.mode,'platform');
+    assert.equal((await x.call('PUT','/api/whatsapp/config',good,other.tok)).s,200,'each business has its own settings');
+    assert.equal((await x.call('GET','/api/whatsapp/config',undefined,b.tok)).j.phoneId,'109876543210');
+    const ruth=await x.login('ruth@ubuhle.example');assert.equal((await x.call('PUT','/api/whatsapp/config',good,ruth)).s,403);
+    assert.equal((await x.call('DELETE','/api/whatsapp/config',undefined,b.tok)).j.hasToken,false);
+  }finally{global.fetch=realFetch;delete process.env.WHATSAPP_TOKEN;delete process.env.WHATSAPP_PHONE_ID;await x.app.close()}});
+
+test('each business has its own WhatsApp webhook: verify token, that business\'s app secret, and no cross-business effects',async()=>{
+  const x=await boot();try{
+    const adm=await x.login('platform@beautybusiness.example'),a=await biz(x,adm,'Growth'),c=await biz(x,adm,'Growth');
+    const slug=(i)=>x.app.db.prepare('SELECT slug FROM tenants WHERE id=?').get(i).slug,secret='b'.repeat(32);
+    await x.call('PUT','/api/whatsapp/config',{phoneId:'777777777',token:'T'.repeat(40),appSecret:secret},a.tok);
+    const vt=(await x.call('GET','/api/whatsapp/config',undefined,a.tok)).j.verifyToken;
+    const g=(s,t,ch='abc123')=>fetch(`${x.base}/api/webhooks/whatsapp/${s}?hub.mode=subscribe&hub.verify_token=${t}&hub.challenge=${ch}`);
+    assert.equal(await (await g(slug(a.id),vt)).text(),'abc123');assert.equal((await g(slug(a.id),'wrong')).status,403);assert.equal((await g(slug(c.id),vt)).status,403,'another business\'s token does not work here');assert.equal((await g('no-such-salon',vt)).status,403);
+    const mk=(id,st)=>{const o=INT.enqueue(x.app.db,id,{channel:'whatsapp',to:'0821234567',body:'hi',idem:'w'+id+st});x.app.db.prepare("UPDATE outbox SET status='sent',provider_id=? WHERE id=?").run('wamid.'+id+st,o.message.id);return 'wamid.'+id+st};
+    const mine=mk(a.id,'1'),theirs=mk(c.id,'1');
+    const body=JSON.stringify({entry:[{changes:[{value:{statuses:[{id:mine,status:'delivered'},{id:theirs,status:'read'}]}}]}]});
+    const sign=(s)=>'sha256='+crypto.createHmac('sha256',s).update(body).digest('hex');
+    const post=(s,sig)=>x.call('POST','/api/webhooks/whatsapp/'+s,body,undefined,{'x-hub-signature-256':sig});
+    assert.equal((await post(slug(a.id),sign('wrong'))).s,401);assert.equal((await post(slug(c.id),sign(secret))).s,401,'a business with no secret saved never accepts webhooks');
+    assert.equal((await post(slug(a.id),sign(secret))).s,200);
+    const st=(p)=>x.app.db.prepare('SELECT status FROM outbox WHERE provider_id=?').get(p).status;assert.equal(st(mine),'delivered');assert.equal(st(theirs),'sent','a receipt for another business\'s message is ignored');
+  }finally{await x.app.close()}});
+
+test('a broken own-number connection is flagged, alerts the platform, never falls back to another number, and recovers after reconnecting',async()=>{
+  const x=await boot();process.env.WHATSAPP_TOKEN='platform-tok';process.env.WHATSAPP_PHONE_ID='111';
+  try{
+    const adm=await x.login('platform@beautybusiness.example'),b=await biz(x,adm,'Growth');
+    const good={phoneId:'109876543210',token:'EAAB'+'x'.repeat(60),appSecret:'a'.repeat(32)};
+    mockFetch((u)=>/\?fields=/.test(u)?resp(200,{display_phone_number:'+27 82 555 0101',verified_name:'Olive Salon',name_status:'APPROVED',quality_rating:'GREEN'}):resp(200,{messages:[{id:'wamid.1'}]}));
+    await x.call('PUT','/api/whatsapp/config',good,b.tok);const t=await x.call('POST','/api/whatsapp/test',{},b.tok);assert.equal(t.j.config.nameStatus,'APPROVED');assert.equal(t.j.config.quality,'GREEN');
+    await x.call('POST','/api/whatsapp/mode',{mode:'own'},b.tok);
+    const urls=[];mockFetch((u,i)=>{urls.push(u);return resp(401,{error:{message:'Error validating access token: Session has expired',code:190}})});
+    const m1=await INT.deliver(x.app.db,INT.enqueue(x.app.db,b.id,{channel:'whatsapp',to:'0821234567',body:'hi',idem:'b1'}).message.id);
+    assert.equal(m1.status,'dead');assert.equal((await x.call('GET','/api/whatsapp/config',undefined,b.tok)).j.status,'failed');
+    assert.ok(x.app.db.prepare("SELECT 1 FROM events WHERE kind='wa_connection_broken' AND tenant_id=?").get(b.id),'platform event logged');
+    // further messages fail visibly and make NO call to any number (in particular not the shared platform number)
+    urls.length=0;const m2=await INT.deliver(x.app.db,INT.enqueue(x.app.db,b.id,{channel:'whatsapp',to:'0821234567',body:'hi2',idem:'b2'}).message.id);
+    assert.equal(m2.status,'dead');assert.match(m2.err,/needs attention/);assert.equal(urls.length,0,'nothing was sent from another number');
+    const ov=(await x.call('GET','/api/admin/overview',undefined,adm)).j.tenants.find(r=>r.id===b.id);assert.deepEqual([ov.wa.mode,ov.wa.status],['own','failed']);assert.equal(ov.waFailed,2);
+    // reconnect with a fresh token: details change, test again, back to sending from the own number
+    mockFetch((u)=>/\?fields=/.test(u)?resp(200,{display_phone_number:'+27 82 555 0101',verified_name:'Olive Salon'}):resp(200,{messages:[{id:'wamid.2'}]}));
+    await x.call('PUT','/api/whatsapp/config',{...good,token:'EAAC'+'y'.repeat(60),appSecret:'__keep__'},b.tok);await x.call('POST','/api/whatsapp/test',{},b.tok);await x.call('POST','/api/whatsapp/mode',{mode:'own'},b.tok);
+    const m3=await INT.deliver(x.app.db,INT.enqueue(x.app.db,b.id,{channel:'whatsapp',to:'0821234567',body:'hi3',idem:'b3'}).message.id);assert.equal(m3.status,'sent');
+  }finally{global.fetch=realFetch;delete process.env.WHATSAPP_TOKEN;delete process.env.WHATSAPP_PHONE_ID;await x.app.close()}});

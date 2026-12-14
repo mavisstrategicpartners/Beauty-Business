@@ -60,7 +60,7 @@ module.exports=function(ctx){
     throw fail(402,`${Plans.FEATURES[feature]||feature} ${Plans.FEATURES[feature]?'is':'are'} part of the ${min} plan and above. Upgrade under Settings → Subscription.`,{upgrade:min,feature});
   }
   const monthStart=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),1).getTime()};
-  const msgsUsed=(t)=>db.prepare("SELECT COUNT(*) c FROM outbox WHERE tenant_id=? AND channel IN ('whatsapp','sms') AND status!='dead' AND created>=?").get(t,monthStart()).c;
+  const msgsUsed=(t)=>db.prepare("SELECT COUNT(*) c FROM outbox WHERE tenant_id=? AND channel IN ('whatsapp','sms') AND via IS NULL AND status!='dead' AND created>=?").get(t,monthStart()).c;
   /* monthly WhatsApp/SMS allowance per plan (null = unlimited) */
   const msgQuota=(t)=>{const tn=tenant(t);return tn&&t!=='platform'?Plans.of(tn.plan).msgs:null};
   function checkUsers(t){

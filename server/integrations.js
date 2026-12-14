@@ -22,15 +22,24 @@ async function httpSend(url,init,pick){
   let j={};try{j=await r.json()}catch{}
   if(r.ok){const id=pick(j);return id?{ok:true,providerId:id}:{ok:false,err:'Provider gave no message id'}}
   const msg=(j.error&&(j.error.message||j.error))||j.message||('HTTP '+r.status);
-  return {ok:false,permanent:!(r.status>=500||r.status===429),err:String(msg).slice(0,200)};
+  return {ok:false,permanent:!(r.status>=500||r.status===429),err:String(msg).slice(0,200),status:r.status,code:j.error&&j.error.code};
 }
 /* WhatsApp Cloud API (Meta), ONE platform sender for every business. Business-started messages must use an approved
    template. One generic utility template is used with two variables: the salon's name and the message text, e.g.
    "Message from {{1}}: {{2}}  Reply STOP to stop." */
+/* A business can connect its OWN WhatsApp Business number (Meta Cloud API). Then its messages leave from that number, use its own approved
+   template, are billed to it by Meta, and do not count against the platform's monthly allowance. ctx.waOwn(tenant) returns its credentials or null. */
 const waCfg=()=>({token:process.env.WHATSAPP_TOKEN||'',phone:process.env.WHATSAPP_PHONE_ID||'',template:process.env.WHATSAPP_TEMPLATE||'bb_message',lang:process.env.WHATSAPP_LANG||'en',ver:process.env.WHATSAPP_API_VERSION||'v21.0'});
 const ADAPTERS={
   whatsapp:{name:'WhatsApp Business',async send(m,x={}){
     const to=e164(m.to_addr);if(!to)return {ok:false,permanent:true,err:'Invalid phone number'};
+    const own=x.db&&ctxOf(x.db).waOwn?ctxOf(x.db).waOwn(m.tenant_id):null;
+    if(own&&own.broken)return {ok:false,permanent:true,err:'Your WhatsApp connection needs attention ('+own.reason+'). Reconnect it in Settings → Integrations. This message was not sent from any other number.'};
+    if(own){const body={messaging_product:'whatsapp',to,type:'template',template:{name:own.template,language:{code:own.lang},components:[{type:'body',parameters:[{type:'text',text:waParam(tname(x.db,m.tenant_id),60)},{type:'text',text:waParam(m.body,900)}]}]}};
+      const r=await httpSend(`https://graph.facebook.com/${waCfg().ver}/${own.phoneId}/messages`,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+own.token},body:JSON.stringify(body)},j=>j.messages&&j.messages[0]&&j.messages[0].id);
+      // an expired or revoked token (HTTP 401, Meta code 190) means the connection is broken: flag it so the owner and the platform see it
+      if(!r.ok&&(r.status===401||r.code===190)&&ctxOf(x.db).waFail)ctxOf(x.db).waFail(m.tenant_id,r.err);
+      return {...r,via:'own'}}
     const c=waCfg();
     if(!c.token||!c.phone){
       if(!x.simulate)return NOT_CONNECTED('WhatsApp');
@@ -62,9 +71,10 @@ function enqueue(db,tenant,{channel,to,body,idem}){
   if(!ADAPTERS[channel])return {error:'Unknown channel'};
   const ex=db.prepare('SELECT * FROM outbox WHERE tenant_id=? AND idem=?').get(tenant,idem);
   if(ex)return {duplicate:true,message:ex};              // duplicate prevention: same key is never queued twice
-  const x=ctxOf(db);if(x.quota&&(channel==='whatsapp'||channel==='sms')){const q=x.quota(tenant);if(q!=null&&x.used(tenant)>=q)return {error:`The monthly allowance of ${q} WhatsApp/SMS messages is used up. Upgrade your plan for more.`,allowance:true}}
+  const x=ctxOf(db),own=channel==='whatsapp'&&x.waOwn&&x.waOwn(tenant)?'own':null;
+  if(x.quota&&!own&&(channel==='whatsapp'||channel==='sms')){const q=x.quota(tenant);if(q!=null&&x.used(tenant)>=q)return {error:`The monthly allowance of ${q} WhatsApp/SMS messages is used up. Upgrade your plan for more.`,allowance:true}}
   const id=rid('o_'),now=Date.now();
-  db.prepare('INSERT INTO outbox(id,tenant_id,channel,to_addr,body,idem,status,created,updated) VALUES(?,?,?,?,?,?,?,?,?)').run(id,tenant,channel,to,body,idem,'queued',now,now);
+  db.prepare('INSERT INTO outbox(id,tenant_id,channel,to_addr,body,idem,status,created,updated,via) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,tenant,channel,to,body,idem,'queued',now,now,own);
   return {message:db.prepare('SELECT * FROM outbox WHERE id=?').get(id)};
 }
 async function deliver(db,id){
@@ -87,11 +97,6 @@ function receipt(db,providerId,status){
   db.prepare('UPDATE outbox SET status=?,updated=? WHERE id=?').run(status==='failed'?'retry':status,Date.now(),m.id);return {ok:true};
 }
 /* Card-on-file gateway (simulated): idempotent per reference. */
-const charges=new Map();
-function charge(ref,amount){
-  if(charges.has(ref))return {...charges.get(ref),duplicate:true};
-  const ok=amount>0&&hashN(ref)%9!==0;const r={ok,ref,amount,id:ok?'ch_'+crypto.randomBytes(6).toString('hex'):null,decline:ok?null:'card_declined'};charges.set(ref,r);return r;
-}
 /* Bank statement import. Reads the CSV exports South African banks produce (FNB, Standard Bank, Absa, Nedbank,
    Capitec, Discovery, TymeBank layouts and similar): auto-detects the delimiter, header row, date format and whether
    amounts are one signed column or separate debit/credit columns. Nothing is guessed silently: rows it cannot read
@@ -167,4 +172,4 @@ const INTEGRATIONS=[
   {id:'bank',name:'Bank feed',mode:'simulated (CSV import)',needs:'Bank/aggregator API agreement'},
   {id:'accounting',name:'Accounting export',mode:'built in (CSV)',needs:'Optional: Xero / Sage connector'},
 ];
-module.exports={configure,e164,enqueue,deliver,pump,receipt,charge,parseBankCsv,INTEGRATIONS,ADAPTERS};
+module.exports={configure,e164,enqueue,deliver,pump,receipt,parseBankCsv,INTEGRATIONS,ADAPTERS};

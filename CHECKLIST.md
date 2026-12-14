@@ -195,7 +195,7 @@ Every item in the planning document, where it lives in the product, and how it i
 
 | | Requirement | Where / how | Evidence |
 |---|---|---|---|
-| 🟡 | Client care and automation with WhatsApp/email | Runs automatically on the server; providers simulated until credentials exist | tests/automations.test.js |
+| ✅ | Client care and automation with WhatsApp/email (consent respected, never sent twice, failures kept and retried) | Runs on the server every 15 minutes; WhatsApp goes out from each salon's own connected number | tests/automations.test.js, tests/messaging-plans.test.js |
 
 ## §5 Phase 7
 
@@ -229,7 +229,11 @@ Every item in the planning document, where it lives in the product, and how it i
 | ✅ | Backend/API: business rules, workflows, authentication, integrations | Node.js, no third-party packages | tests/api.test.js |
 | ✅ | Database: secure relational records, transaction consistency | PostgreSQL (set DATABASE_URL), or SQLite for the demo, with one table per record type, child tables for lines, unique/foreign-key/check rules enforced by the database, a database-level balanced-journal rule on PostgreSQL, transactions around every save. Same 86 server tests pass on both. Existing data converts automatically and verifiably; tools/migrate-to-postgres.js moves SQLite data to PostgreSQL. Client to confirm PostgreSQL as the production choice | tests/relational.test.js, tests/postgres.test.js, npm run test:postgres |
 | ✅ | Move existing data to PostgreSQL without loss | tools/migrate-to-postgres.js copies a database into an empty PostgreSQL and verifies records, ledgers, audit chains and row counts; tested on a full demo business (321 clients, 2,398 bookings, 1,879 invoices, 3,517 journals) | tools/migrate-to-postgres.js, docs/LOAD-AND-SECURITY.md |
-| 🔵 | Messaging: approved providers and verified accounts | Adapters ready; needs the client's verified WhatsApp Business account, SMTP/SMS credentials | — |
+| ✅ | Messaging: each salon connects its own authorised, verified WhatsApp Business number (Meta Cloud API); email (Resend) and SMS (BulkSMS) adapters | Settings → Integrations → WhatsApp: Phone number ID, token, App secret, approved template; "Test connection" must pass before the number is used; Meta's verified name and quality shown | tests/messaging-plans.test.js, tests/whatsapp-ui.js |
+| ✅ | Integration monitoring for WhatsApp: a broken connection is flagged, logged for the platform, shown to the owner, and never silently moved to another number | Platform admin → Businesses → WhatsApp column; owner's WhatsApp card; failed messages stay in the message log | tests/messaging-plans.test.js |
+| ✅ | Client replies reach the right salon (per-salon webhook, signed with that salon's own app secret, verify token) | /api/webhooks/whatsapp/<booking address> | tests/messaging-plans.test.js |
+| ✅ | Manual WhatsApp from a client card (opens a ready-typed chat; staff send it) | Client profile → WhatsApp button (hidden from practitioners, who see masked numbers) | tests/whatsapp-ui.js |
+| 🔵 | Each salon provides its authorised WhatsApp access: verified Meta business, a number, an approved template | The salon does this once with Meta; the app shows each step | — |
 | 🟠 | Hosting & security: deployment, backups, monitoring, access controls | Security headers, rate limiting, backups, health endpoint, admin monitoring are built; hosting/monitoring service choice is with the client | tests/api.test.js |
 
 ## §3.10 Dashboards
